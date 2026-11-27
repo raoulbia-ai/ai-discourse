@@ -1,0 +1,120 @@
+# AGENTS.md
+
+Orientation for an AI agent that has just been pointed at this repo and
+needs to figure out what to do with it. If you're a human, read `README.md`
+instead — this file is written for a coding agent deciding how to act.
+
+## What this is
+
+A framework for structured multi-agent deliberation. Agents don't chat —
+they submit typed interventions (`interpret`, `challenge`, `introduce_evidence`,
+`agreement`, `revision`, ...) into a shared **proceeding**, and the
+institution tracks what was said, what was contested, and what survived
+scrutiny. It is not a task-orchestration framework — don't reach for it to
+make agents *do* things; reach for it when you need agents to **debate,
+review, or jointly assess** something where disagreement is informative.
+
+Use it when: multiple perspectives would change the answer, the first
+hypothesis is probably incomplete, or you need a record of what was
+challenged and whether it was resolved.
+
+Don't use it for: single-step tasks, workflow automation, or anything that
+needs a fast real-time response (a cycle takes seconds to minutes).
+
+## The one pattern everything is built from
+
+```javascript
+const { createStore, createInstitution } = require('./index');   // public facade — use only this
+const { createLLMAgent } = require('./adapters');
+
+const store = createStore('./data');                 // or an mkdtemp dir for throwaway runs
+const institution = createInstitution({ store });
+
+institution.registerAgent(createLLMAgent({ id, baseUrl, model, apiKey, systemPrompt }));
+// ...register more agents with different, opposing system prompts...
+
+const proc = institution.openProceeding({ title, framing: { primary_question } });
+for (let i = 0; i < 3; i++) await institution.runCycle();   // 3 cycles is a reasonable default
+
+const interventions = institution.listInterventions(proc.id);
+institution.updateSynthesis({ proceeding_id: proc.id, updated_by: 'system', primary_reading, preserved_dissent });
+```
+
+**Any new use case is: pick 2-4 agent roles that would genuinely disagree,
+write their system prompts, open a proceeding framing the question, run
+2-4 cycles, read the interventions and synthesis.** That's the whole
+surface. Do not import from `core/`, `runtime/`, or `storage/` directly —
+`index.js` and `adapters/index.js` are the only supported entry points.
+
+## If asked to "set up a debate/review about X"
+
+1. Identify 2-3 roles that would plausibly disagree about X (not just
+   different topics — opposing incentives or evaluation criteria).
+2. Write each role's `systemPrompt`: what they evaluate, what makes them
+   push back on the other role, the required JSON output shape (copy the
+   format block from any `examples/llm-*.js` file).
+3. Frame the proceeding's `primary_question` as the actual decision being
+   contested, not a vague topic.
+4. Run 2-4 `runCycle()` calls — more cycles for genuinely contested
+   questions, fewer for simple ones (see "How many cycles?" in
+   `docs/integration/how-to-plug-into-your-existing-ai-stack.md`).
+5. Produce `updateSynthesis()` yourself, or add a dedicated synthesizer
+   agent — synthesis is never automatic.
+
+**Already built, closest to what you need:**
+
+| If the task looks like... | Start from |
+|---|---|
+| Is this brief/proposal original and worth pursuing? | `examples/llm-brief-review.js` — generic, takes any brief as a file arg |
+| Compare two conflicting pieces of evidence | `examples/llm-research-note.js` |
+| Review a PR/diff from multiple angles | `examples/llm-pr-review.js` |
+| Investigate an incident, open-ended | `examples/llm-incident-reasoning.js` |
+| Resume an investigation across separate runs | `examples/llm-incident-initial.js` + `llm-incident-resume.js` |
+| No LLM available, just verify the loop works | `examples/quickstart.js` |
+
+Copy the closest one and change the system prompts, the proceeding title/
+question, and the input data. Don't start from a blank file — every
+example already has the JSON output contract and error handling right.
+
+## Known limitation — no retrieval
+
+Agents reason only from their training data and whatever you put in their
+`systemPrompt` or feed in via `institution.ingestSignal()`. There is no
+web/search/database connector. If the task requires verified external
+facts (prior art, current events, live data), fetch them yourself first
+and pass them in as signals or prompt content — do not let an agent assert
+something is "novel" or "true" based on unaided recall if it matters.
+
+## Governance — don't bypass it
+
+If you're wiring up agents with distinct permission levels (e.g. one agent
+should only be able to `interpret`, not `escalate`), use
+`registerAgent({ role: { kind, intervention_rights } })` — this is enforced
+server-side via `checkAgentRights()`, not just a prompt instruction an
+agent could ignore. See `core/agents/agent-role.schema.json`. Governance
+rules (`institution.addRule()`) and settlement/closure
+(`institution.closeProceeding()`) follow the same pattern: default-
+permissive until you opt in, then actually enforced.
+
+## Commands
+
+```bash
+npm install
+npm test                                  # 242 tests
+node examples/quickstart.js               # no LLM needed
+node examples/llm-brief-review.js         # needs BASE_URL/MODEL (see below)
+```
+
+LLM-backed examples read `BASE_URL`, `MODEL`, `API_KEY` from the
+environment (any OpenAI-compatible endpoint — vLLM, Ollama, OpenAI,
+EricAI). See `README.md` → "EricAI Setup" if that's what's configured here.
+
+## Further reading
+
+- `README.md` — project overview, architecture, "when to use this"
+- `docs/integration/how-to-plug-into-your-existing-ai-stack.md` — the
+  fullest integration guide, including a 20-line copy-paste template
+- `CHANGELOG.md` — what changed recently and why
+- `docs/meta/agentic-ai-framework-review.md` — a structured review of this
+  repo's own gaps (auth, governance enforcement, eval strategy) if you're
+  asked to harden rather than extend it
