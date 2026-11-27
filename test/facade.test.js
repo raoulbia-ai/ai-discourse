@@ -374,4 +374,82 @@ describe('Public Contract', () => {
       assert.equal(result.chain.proceedings, 2);
     });
   });
+
+  describe('scripted multi-cycle workflow (no LLM — fixed agent responses)', () => {
+    it('produces a challenge followed by a revision across cycles', async () => {
+      const proc = institution.openProceeding({ title: 'Workflow Test' });
+      let claimantCycle = 0;
+
+      // Claimant: cycle 1 introduces a claim; cycle 2 revises it after being challenged.
+      institution.registerAgent({
+        id: 'claimant',
+        async evaluate() {
+          claimantCycle++;
+          if (claimantCycle === 1) {
+            return {
+              interventions: [{
+                proceeding_id: proc.id,
+                type: 'interpret',
+                summary: 'Initial hypothesis',
+                content: 'Root cause is X.',
+                grounds: { evidence_refs: ['ref1'] },
+              }],
+              obligations: [],
+            };
+          }
+          const [priorClaim] = institution.listInterventions(proc.id, { agent_id: 'claimant' });
+          const [challenge] = institution.listInterventions(proc.id, { agent_id: 'skeptic' });
+          return {
+            interventions: [{
+              proceeding_id: proc.id,
+              type: 'revision',
+              summary: 'Revised hypothesis',
+              content: 'Root cause is actually Y, per the challenge.',
+              targets: [challenge.id, priorClaim.id],
+              grounds: { evidence_refs: ['ref2'] },
+            }],
+            obligations: [],
+          };
+        },
+      });
+
+      // Skeptic: challenges the claimant's first intervention, then stays quiet.
+      institution.registerAgent({
+        id: 'skeptic',
+        async evaluate() {
+          const existingChallenge = institution.listInterventions(proc.id, { agent_id: 'skeptic' });
+          if (existingChallenge.length > 0) {
+            return { interventions: [], obligations: [] };
+          }
+          const [claim] = institution.listInterventions(proc.id, { agent_id: 'claimant' });
+          if (!claim) return { interventions: [], obligations: [] };
+          return {
+            interventions: [{
+              proceeding_id: proc.id,
+              type: 'challenge',
+              summary: 'Disputes root cause',
+              content: 'X does not explain the observed timing.',
+              targets: [claim.id],
+              grounds: { evidence_refs: ['ref3'] },
+            }],
+            obligations: [],
+          };
+        },
+      });
+
+      await institution.runCycle(); // cycle 1: claimant interprets
+      await institution.runCycle(); // cycle 2: skeptic challenges
+      await institution.runCycle(); // cycle 3: claimant revises
+
+      const all = institution.listInterventions(proc.id);
+      const types = all.map(i => i.type);
+      assert.ok(types.includes('interpret'), 'expected an initial interpret');
+      assert.ok(types.includes('challenge'), 'expected a challenge');
+      assert.ok(types.includes('revision'), 'expected a revision responding to the challenge');
+
+      const revision = all.find(i => i.type === 'revision');
+      const challenge = all.find(i => i.type === 'challenge');
+      assert.ok(revision.targets.includes(challenge.id), 'revision should target the challenge it responds to');
+    });
+  });
 });

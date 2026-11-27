@@ -10,7 +10,7 @@
     "name":        { "type": "string", "description": "Human-readable rule name" },
     "category": {
       "type": "string",
-      "enum": ["intervention_validity", "obligation_policy", "attention_policy", "settlement_policy", "dissent_protection", "rate_discipline"],
+      "enum": ["intervention_validity", "memory_validity", "obligation_policy", "attention_policy", "settlement_policy", "dissent_protection", "rate_discipline"],
       "description": "Rule category"
     },
     "description": { "type": "string", "description": "What this rule enforces" },

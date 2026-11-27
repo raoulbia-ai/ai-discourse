@@ -11,11 +11,13 @@ let app, inst, store;
 
 beforeEach(() => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'discourse-api-'));
-  ({ app, institution: inst, store } = createApp({ dataDir: tmpDir }));
+  // Explicit apiKey: null — don't inherit an ambient API_KEY env var, so
+  // these tests exercise the "no auth configured" path deterministically.
+  ({ app, institution: inst, store } = createApp({ dataDir: tmpDir, apiKey: null }));
 });
 
 // Tiny test helper — no external deps
-async function request(app, method, url, body) {
+async function request(app, method, url, body, headers = {}) {
   return new Promise((resolve, reject) => {
     const http = require('http');
     const server = app.listen(0, () => {
@@ -25,7 +27,7 @@ async function request(app, method, url, body) {
         port,
         path: url,
         method: method.toUpperCase(),
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...headers },
       };
       const req = http.request(opts, (res) => {
         let data = '';
@@ -233,6 +235,28 @@ describe('Memory API', () => {
     const get = await request(app, 'GET', '/api/v1/memory/precedents/p_new');
     assert.equal(get.body.length, 1);
   });
+
+  it('blocks ungrounded precedent links once a memory_validity rule is active', async () => {
+    await request(app, 'POST', '/api/v1/governance/rules', {
+      name: 'Precedent Links Require Provenance',
+      category: 'memory_validity',
+      description: 'Links must declare who established them.',
+      enforcement: { mode: 'hard_block', message: 'created_by is required.' },
+    });
+
+    const blocked = await request(app, 'POST', '/api/v1/memory/precedents', {
+      source_proceeding_id: 'p_old', target_proceeding_id: 'p_new',
+      relation: 'historical_analog', summary: 'Similar event.',
+    });
+    assert.equal(blocked.status, 403);
+    assert.equal(blocked.body.error, 'Governance violation');
+
+    const allowed = await request(app, 'POST', '/api/v1/memory/precedents', {
+      source_proceeding_id: 'p_old', target_proceeding_id: 'p_new',
+      relation: 'historical_analog', summary: 'Similar event.', created_by: 'chronicler',
+    });
+    assert.equal(allowed.status, 201);
+  });
 });
 
 // ─── Signals ───
@@ -264,5 +288,47 @@ describe('Cycles API', () => {
 
     const latest = await request(app, 'GET', '/api/v1/cycles/latest');
     assert.equal(latest.body, null);
+  });
+});
+
+// ─── Auth ───
+
+describe('Auth', () => {
+  let authApp;
+
+  beforeEach(() => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'discourse-api-auth-'));
+    ({ app: authApp } = createApp({ dataDir: tmpDir, apiKey: 'secret-key' }));
+  });
+
+  it('allows health check with no key', async () => {
+    const res = await request(authApp, 'GET', '/api/v1/health');
+    assert.equal(res.status, 200);
+  });
+
+  it('rejects requests with no key', async () => {
+    const res = await request(authApp, 'GET', '/api/v1/proceedings');
+    assert.equal(res.status, 401);
+  });
+
+  it('rejects requests with the wrong key', async () => {
+    const res = await request(authApp, 'GET', '/api/v1/proceedings', null, {
+      Authorization: 'Bearer wrong-key',
+    });
+    assert.equal(res.status, 401);
+  });
+
+  it('allows requests with the correct bearer key', async () => {
+    const res = await request(authApp, 'GET', '/api/v1/proceedings', null, {
+      Authorization: 'Bearer secret-key',
+    });
+    assert.equal(res.status, 200);
+  });
+
+  it('allows requests with the correct x-api-key header', async () => {
+    const res = await request(authApp, 'GET', '/api/v1/proceedings', null, {
+      'X-API-Key': 'secret-key',
+    });
+    assert.equal(res.status, 200);
   });
 });

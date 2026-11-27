@@ -21,6 +21,11 @@ function memoryRoutes(inst) {
   // Create precedent link
   router.post('/precedents', (req, res) => {
     try {
+      // Check governance rules (same gate interventions go through)
+      const check = inst.governance.checkMemoryLink(req.body);
+      if (!check.allowed) {
+        return res.status(403).json({ error: 'Governance violation', violations: check.violations });
+      }
       const link = inst.memory.createLink(req.body);
       res.status(201).json(link);
     } catch (e) {

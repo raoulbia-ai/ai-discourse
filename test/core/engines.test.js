@@ -356,6 +356,26 @@ describe('GovernanceEngine', () => {
     assert.equal(ok.allowed, true);
   });
 
+  it('checks precedent links against memory_validity rules', () => {
+    inst.governance.addRule({
+      name: 'Precedent Links Require Provenance',
+      category: 'memory_validity',
+      description: 'Links must declare who established them.',
+      enforcement: { mode: 'hard_block', message: 'created_by is required.' },
+    });
+
+    const blocked = inst.governance.checkMemoryLink({
+      relation: 'historical_analog', created_by: null,
+    });
+    assert.equal(blocked.allowed, false);
+    assert.equal(blocked.violations.length, 1);
+
+    const ok = inst.governance.checkMemoryLink({
+      relation: 'historical_analog', created_by: 'chronicler',
+    });
+    assert.equal(ok.allowed, true);
+  });
+
   it('posts and retrieves stewardship actions', () => {
     const action = inst.governance.postAction({
       agent_id: 'attention-steward',

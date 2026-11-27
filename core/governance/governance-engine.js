@@ -25,6 +25,7 @@ class GovernanceEngine {
   listRules() { return this.rules.listRules(); }
   rulesFor(interventionType) { return this.rules.rulesFor(interventionType); }
   checkIntervention(intervention) { return this.rules.checkIntervention(intervention); }
+  checkMemoryLink(link) { return this.rules.checkMemoryLink(link); }
 
   // --- Stewardship Actions (delegated) ---
   postAction(data) { return this.actions.postAction(data); }
