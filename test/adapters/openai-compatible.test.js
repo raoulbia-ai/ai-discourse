@@ -187,6 +187,45 @@ describe('buildVerifierPrompt', () => {
     const prompt = buildVerifierPrompt('verifier', {}, []);
     assert.equal(prompt.user, 'No sources, signals, or interventions to check yet.');
   });
+
+  it('does not truncate a source under the default caps', () => {
+    const sources = [{ id: 's1', title: 'Short', text: 'a'.repeat(500) }];
+    const prompt = buildVerifierPrompt('verifier', {}, sources);
+    assert.ok(!prompt.user.includes('TRUNCATED'));
+    assert.ok(prompt.user.includes(wrapUntrusted('a'.repeat(500))));
+  });
+
+  it('truncates a source past maxSourceChars and marks it visibly', () => {
+    const text = 'a'.repeat(9700);
+    const sources = [{ id: 's1', title: 'Long', text }];
+    const prompt = buildVerifierPrompt('verifier', {}, sources, undefined, { maxSourceChars: 2000, maxTotalSourceChars: 40000 });
+
+    assert.ok(prompt.user.includes(wrapUntrusted('a'.repeat(2000))));
+    assert.ok(!prompt.user.includes('a'.repeat(2001)));
+    assert.ok(prompt.user.includes('[TRUNCATED: 7700 of 9700 chars omitted]'));
+  });
+
+  it('enforces a total budget across multiple sources even when each fits the per-source cap', () => {
+    const sources = [
+      { id: 's1', title: 'One', text: 'a'.repeat(3000) },
+      { id: 's2', title: 'Two', text: 'b'.repeat(3000) },
+    ];
+    const prompt = buildVerifierPrompt('verifier', {}, sources, undefined, { maxSourceChars: 3000, maxTotalSourceChars: 4000 });
+
+    // First source fits entirely within both caps.
+    assert.ok(prompt.user.includes(wrapUntrusted('a'.repeat(3000))));
+    assert.ok(!prompt.user.includes('a'.repeat(3000) + ' [TRUNCATED'));
+    // Second source only gets what's left of the total budget (1000 chars), truncated and marked.
+    assert.ok(prompt.user.includes(wrapUntrusted('b'.repeat(1000))));
+    assert.ok(!prompt.user.includes('b'.repeat(1001)));
+    assert.ok(prompt.user.includes('[TRUNCATED: 2000 of 3000 chars omitted]'));
+  });
+
+  it('tells the verifier not to challenge a claim solely because support may be omitted', () => {
+    const prompt = buildVerifierPrompt('verifier', {}, []);
+    assert.match(prompt.system, /omitted part/i);
+    assert.match(prompt.system, /TRUNCATED/);
+  });
 });
 
 
@@ -355,6 +394,47 @@ describe('createVerifierAgent', () => {
         assert.equal(result.interventions[0].prompt_version, 'v1');
       }
     );
+  });
+
+  it('passes maxSourceChars/maxTotalSourceChars through to the built prompt', async () => {
+    const original = http.request;
+    let sentBody = '';
+    http.request = (opts, callback) => {
+      const res = new EventEmitter();
+      res.statusCode = 200;
+      const req = new EventEmitter();
+      req.write = (chunk) => { sentBody += chunk; };
+      req.end = () => {
+        process.nextTick(() => {
+          callback(res);
+          res.emit('data', JSON.stringify({ choices: [{ message: { content: '{"interventions":[],"obligations":[]}' } }] }));
+          res.emit('end');
+        });
+      };
+      req.setTimeout = () => {};
+      req.destroy = () => {};
+      return req;
+    };
+
+    try {
+      const agent = createVerifierAgent({
+        id: 'verifier',
+        baseUrl: 'http://127.0.0.1:9999',
+        model: 'verifier-model',
+        sources: [{ id: 's1', title: 'Big', text: 'x'.repeat(5000) }],
+        maxSourceChars: 1000,
+        maxTotalSourceChars: 1000,
+      });
+      await agent.evaluate(context);
+    } finally {
+      http.request = original;
+    }
+
+    const sentPrompt = JSON.parse(sentBody);
+    const userMessage = sentPrompt.messages.find(m => m.role === 'user').content;
+    assert.ok(userMessage.includes(wrapUntrusted('x'.repeat(1000))));
+    assert.ok(!userMessage.includes('x'.repeat(1001)));
+    assert.ok(userMessage.includes('[TRUNCATED: 4000 of 5000 chars omitted]'));
   });
 });
 

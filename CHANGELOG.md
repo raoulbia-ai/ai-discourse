@@ -122,6 +122,22 @@ approval gates) that existed in schema/storage but were never enforced.
   `score-icu.js`) — superseded by the generic scorer; verified to reproduce
   identical results against the real experiment outputs before removal.
 
+### Fixed
+
+- **`createVerifierAgent()` silently cut every source to 2000 characters** —
+  `buildVerifierPrompt()` hard-coded `.slice(0, 2000)` on `src.text` with no
+  indication it had truncated anything, so a verifier checking claims
+  against a source over ~2 KB (e.g. a 9.7 KB brief) was silently reasoning
+  from a partial source and could wrongly treat an unsupported-looking claim
+  as uncontradicted. Replaced with configurable `maxSourceChars` (default
+  12000) and a total `maxTotalSourceChars` budget across all sources
+  combined (default 40000, so many small sources can't overflow context
+  either) — both passable to `createVerifierAgent({ maxSourceChars,
+  maxTotalSourceChars })`. Any truncation is now marked inline as
+  `[TRUNCATED: N of M chars omitted]`, and the verifier's system prompt
+  explicitly instructs it not to challenge a claim merely because its
+  support might be in the omitted part.
+
 ### Security
 
 - Removed an unused, unreferenced `GITHUB_PAT` from `.env` (never committed).

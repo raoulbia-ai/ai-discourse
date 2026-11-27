@@ -7,6 +7,8 @@ const {
   buildPrompt,
   buildVerifierPrompt,
   parseResponse,
+  DEFAULT_MAX_SOURCE_CHARS,
+  DEFAULT_MAX_TOTAL_SOURCE_CHARS,
 } = require('./openai-compatible');
 
 module.exports = {
@@ -16,4 +18,6 @@ module.exports = {
   buildPrompt,
   buildVerifierPrompt,
   parseResponse,
+  DEFAULT_MAX_SOURCE_CHARS,
+  DEFAULT_MAX_TOTAL_SOURCE_CHARS,
 };
