@@ -83,7 +83,8 @@ node examples/eval/score.js \
 ## Prerequisites
 
 ```bash
-tmux new-session -d -s ericai 'ericai ericaiproxy --port 7999'
+# Start any OpenAI-compatible LLM endpoint (vLLM, Ollama, etc.) and set
+# BASE_URL / MODEL / API_KEY accordingly (see README.md).
 ```
 
 ## Files

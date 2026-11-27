@@ -251,6 +251,6 @@ async function main() {
 
 main().catch(e => {
   console.error(`\nFailed: ${e.message}`);
-  if (e.message.includes('ECONNREFUSED')) console.error('Start ericaiproxy.');
+  if (e.message.includes('ECONNREFUSED')) console.error('Start your LLM endpoint.');
   process.exit(1);
 });

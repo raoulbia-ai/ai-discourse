@@ -191,7 +191,7 @@ async function main() {
 main().catch(e => {
   console.error(`\nFailed: ${e.message}`);
   if (e.message.includes('ECONNREFUSED')) {
-    console.error(`No LLM server at ${BASE_URL}. Start ericaiproxy or set BASE_URL.`);
+    console.error(`No LLM server at ${BASE_URL}. Start your LLM endpoint or set BASE_URL.`);
   }
   process.exit(1);
 });

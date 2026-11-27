@@ -3,3 +3,34 @@ node_modules/
 *.log
 logs/
 **/outputs/
+
+# Local agent/tooling config
+.claude/
+CLAUDE.md
+
+# Local SearXNG docker setup (contains instance config/secrets)
+searxng-docker/
+*.bak.*
+
+# Experiment run artifacts — generated outputs and console logs from
+# examples/*-experiment/ scripts, not source. Re-generatable by re-running
+# the corresponding script.
+examples/**/*-v1.txt
+examples/**/*-v1.md
+examples/**/*-output.json
+examples/**/*-output.md
+examples/experiments-*/
+
+# Runtime state — api/server.js defaults to ./data when DATA_DIR isn't set
+data/
+
+# Test/coverage output
+coverage/
+
+# Atomic-write temp files (storage/file-store.js writes *.tmp then renames)
+*.tmp
+
+# OS / editor cruft
+.DS_Store
+*.swp
+*~

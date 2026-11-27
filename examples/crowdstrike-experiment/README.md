@@ -75,8 +75,8 @@ official single-perspective RCA does not fully capture.
 ## Prerequisites
 
 ```bash
-# ericai proxy (LLM access) — must be running
-tmux new-session -d -s ericai 'ericai ericaiproxy --port 7999'
+# Start any OpenAI-compatible LLM endpoint (vLLM, Ollama, etc.) and set
+# BASE_URL / MODEL / API_KEY accordingly (see README.md).
 ```
 
 ## Usage

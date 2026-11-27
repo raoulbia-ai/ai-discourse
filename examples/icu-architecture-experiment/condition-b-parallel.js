@@ -125,6 +125,6 @@ Output ONLY valid JSON:
 
 main().catch(e => {
   console.error(`Failed: ${e.message}`);
-  if (e.message.includes('ECONNREFUSED')) console.error('Start ericaiproxy.');
+  if (e.message.includes('ECONNREFUSED')) console.error('Start your LLM endpoint.');
   process.exit(1);
 });

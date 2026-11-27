@@ -23,7 +23,7 @@
  *   BASE_URL=http://127.0.0.1:7999 MODEL=Qwen/Qwen3-235B-A22B \
  *     node examples/crowdstrike-experiment/llm-incident-crowdstrike.js
  *
- * Defaults match .env in repo root (ericaiproxy on port 7999).
+ * Defaults match .env in repo root (OpenAI-compatible endpoint on port 7999).
  */
 
 const fs   = require('fs');
@@ -452,7 +452,7 @@ async function main() {
 main().catch(e => {
   console.error(`\nFailed: ${e.message}`);
   if (e.message.includes('ECONNREFUSED')) {
-    console.error(`No LLM server at ${BASE_URL}. Start ericaiproxy or set BASE_URL.`);
+    console.error(`No LLM server at ${BASE_URL}. Start your LLM endpoint or set BASE_URL.`);
   }
   process.exit(1);
 });

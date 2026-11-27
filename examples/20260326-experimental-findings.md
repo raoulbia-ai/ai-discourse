@@ -2,7 +2,7 @@
 
 **Document status:** Research findings for discussion — not implementation instructions  
 **Date:** March 2026  
-**Model used:** MiniMaxAI/MiniMax-M2.5 via ericaiproxy  
+**Model used:** MiniMaxAI/MiniMax-M2.5 via an OpenAI-compatible proxy  
 **Framework:** ai-discourse v1 (experimental)
 
 ---

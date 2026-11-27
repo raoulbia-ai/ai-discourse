@@ -147,11 +147,16 @@ The chain is the product, not an implementation detail.
 |---------|--------|---------------------|
 | `quickstart.js` | 1 | Smoke test — confirms system runs (no LLM needed) |
 | `llm-research-note.js` | 2 | LLM agents compare research papers with challenge |
+| **`llm-brief-review.js`** | **2** | **LLM agents debate whether a brief is original/valuable — takes any brief as a file argument** |
 | `llm-pr-review.js` | 3 | LLM agents review a real GitHub PR |
 | **`llm-incident-reasoning.js`** | **3** | **LLM agents investigate an incident over 4 cycles** |
 | **`llm-incident-initial.js` + `llm-incident-resume.js`** | **2** | **Continuation across runs via persisted state** |
 
 LLM examples need an OpenAI-compatible endpoint (vLLM, Ollama, OpenAI).
+
+See `AGENTS.md` if you're an AI agent deciding how to use this repo for a
+new task — it maps common requests ("set up a debate about X") to the
+closest existing example and the minimal pattern to adapt it.
 
 ---
 

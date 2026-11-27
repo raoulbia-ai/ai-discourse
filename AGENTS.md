@@ -106,8 +106,8 @@ node examples/llm-brief-review.js         # needs BASE_URL/MODEL (see below)
 ```
 
 LLM-backed examples read `BASE_URL`, `MODEL`, `API_KEY` from the
-environment (any OpenAI-compatible endpoint — vLLM, Ollama, OpenAI,
-EricAI). See `README.md` → "EricAI Setup" if that's what's configured here.
+environment (any OpenAI-compatible endpoint — vLLM, Ollama, OpenAI).
+See `README.md` for setup.
 
 ## Further reading
 

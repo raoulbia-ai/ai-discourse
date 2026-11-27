@@ -10,7 +10,7 @@ It accompanies:
   to Task Orchestration* [link when published]
 - Framework: https://github.com/raoulbia-ai/ai-discourse
 
-**Model used across all experiments:** MiniMaxAI/MiniMax-M2.5 via ericaiproxy
+**Model used across all experiments:** MiniMaxAI/MiniMax-M2.5 via an OpenAI-compatible proxy
 **Date range:** March 2026
 **Status:** Experimental — findings should be treated as hypotheses to
 validate further, not established results.
