@@ -368,7 +368,7 @@ async function main() {
   };
   fs.writeFileSync(OUTPUT_FILE, JSON.stringify(output, null, 2));
   console.log(`\nOutput saved to: ${OUTPUT_FILE}`);
-  console.log('Run "node examples/gitlab-experiment/score.js" to compare Run A vs Run B.');
+  console.log('Run "node examples/eval/score.js examples/gitlab-experiment/gold.json examples/gitlab-experiment/run-a-output.json examples/gitlab-experiment/run-b-output.json" to compare Run A vs Run B.');
 
   // ─── FINAL STATE ───
 

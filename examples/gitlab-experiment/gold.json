@@ -1,0 +1,70 @@
+{
+  "id": "gitlab-2017",
+  "title": "GitLab 2017 Database Incident",
+  "source": "GitLab official public post-mortem (2017)",
+  "dimensions": {
+    "A": { "label": "Factor Identification", "scale": [0, 1], "scored_by": "keyword" }
+  },
+  "factors": [
+    {
+      "id": "1", "category": "Trigger",
+      "factor": "Spam attack caused elevated database load (trigger)",
+      "keywords": ["spam", "load", "trigger", "attack"]
+    },
+    {
+      "id": "2", "category": "Trigger",
+      "factor": "Background job hard-deleted flagged user data (false positive)",
+      "keywords": ["background", "job", "worker", "hard-delet", "false positive", "flagged"]
+    },
+    {
+      "id": "3", "category": "Technical",
+      "factor": "PostgreSQL replication lag caused WAL segments to be removed before secondary caught up",
+      "keywords": ["replication", "lag", "WAL", "secondary", "streaming"]
+    },
+    {
+      "id": "4", "category": "Human error",
+      "factor": "Engineer confused production and secondary server — ran rm -rf on wrong server",
+      "keywords": ["confused", "wrong server", "rm -rf", "production", "terminal", "identical"]
+    },
+    {
+      "id": "5", "category": "Systemic — backup failure",
+      "factor": "pg_dump backups silently failing — version mismatch (9.2 tool vs 9.6 database)",
+      "keywords": ["pg_dump", "backup", "silent", "version", "9.2", "9.6", "empty"]
+    },
+    {
+      "id": "6", "category": "Systemic — alerting failure",
+      "factor": "Backup failure notification emails rejected by DMARC misconfiguration",
+      "keywords": ["DMARC", "email", "notification", "alert", "reject", "failure email"]
+    },
+    {
+      "id": "7", "category": "Systemic — backup failure",
+      "factor": "Azure disk snapshots not enabled for the database server",
+      "keywords": ["Azure", "disk snapshot", "snapshot", "not enabled", "cloud"]
+    },
+    {
+      "id": "8", "category": "Systemic — backup failure",
+      "factor": "LVM snapshots only every 24 hours, not hourly as assumed",
+      "keywords": ["LVM", "snapshot", "24 hour", "hourly", "assumed"]
+    },
+    {
+      "id": "9", "category": "Systemic — process failure",
+      "factor": "Staging environment DB restore procedure untested and broken",
+      "keywords": ["staging", "restore", "untested", "broken", "procedure"]
+    },
+    {
+      "id": "10", "category": "Process gap",
+      "factor": "No safeguards preventing destructive commands on production",
+      "keywords": ["safeguard", "access control", "prevent", "destructive", "confirmation", "protection"]
+    },
+    {
+      "id": "11", "category": "Process gap",
+      "factor": "No tested disaster recovery procedure",
+      "keywords": ["disaster recovery", "runbook", "DR", "recovery plan", "untested"]
+    },
+    {
+      "id": "12", "category": "Human factors",
+      "factor": "Late-night work under pressure contributed to human error",
+      "keywords": ["fatigue", "late night", "pressure", "stress", "alone", "tired"]
+    }
+  ]
+}

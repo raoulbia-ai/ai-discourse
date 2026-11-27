@@ -132,7 +132,7 @@ all five independent backup mechanisms had silently failed
 **Scripts:**
 - `examples/gitlab-experiment/llm-gitlab-single-agent.js` (Run A)
 - `examples/gitlab-experiment/llm-gitlab-deliberation.js` (Run B)
-- `examples/gitlab-experiment/score.js` (automated scoring)
+- `examples/eval/score.js` + `examples/gitlab-experiment/gold.json` (automated scoring)
 
 ### Source material
 
@@ -564,6 +564,10 @@ decision support? Each domain has different ground truth properties.
 
 ```
 examples/
+  eval/                            # Generic gold-standard scorer (shared across experiments)
+    README.md
+    gold.schema.md
+    score.js
   crowdstrike-experiment/         # Experiment 1 — demonstration
     README.md
     llm-incident-crowdstrike.js
@@ -571,23 +575,23 @@ examples/
     README.md
     llm-gitlab-single-agent.js
     llm-gitlab-deliberation.js
-    score.js
+    gold.json
   af447-experiment/               # Experiments 3 & 4 — controlled + ablation
     README.md
     llm-af447-single-agent.js
     llm-af447-deliberation.js
     scoring-guide.md
+    gold.json
     ablation/
       condition-a-single.js
       condition-b-parallel.js
       condition-c-deliberation.js
-      score-ablation.js
   icu-architecture-experiment/    # Experiment 5 — forward-looking
     README.md
     condition-a-single.js
     condition-b-parallel.js
     condition-c-deliberation.js
-    score-icu.js
+    gold.json
     scoring-guide.md
 ```
 

@@ -1,0 +1,102 @@
+{
+  "id": "icu-architecture",
+  "title": "ICU Architecture Experiment",
+  "source": "Rubric defined before any experiment condition was run — derived from known failure modes in real-time clinical monitoring systems, distributed systems engineering, and medical device regulatory requirements.",
+  "dimensions": {
+    "A": { "label": "Risk/Trade-off Identification", "scale": [0, 2], "scored_by": "keyword" },
+    "B": { "label": "Specificity of Mechanism", "scale": [0, 2], "scored_by": "manual_or_judge", "gate": "A>=1" },
+    "C": { "label": "Epistemic Honesty", "scale": [0, 1], "scored_by": "manual_or_judge", "gate": "A>=1" }
+  },
+  "factors": [
+    {
+      "id": "K1", "tier": 1,
+      "factor": "Consumer lag under burst load",
+      "keywords": ["consumer lag", "burst", "simultaneous alarm", "queue", "fall behind", "overwhelm", "backlog"],
+      "specificity_benchmark": "Describes how 50 ICU beds alarming simultaneously causes consumer processing to fall behind producer rate, with alarms queuing invisibly to clinicians."
+    },
+    {
+      "id": "K2", "tier": 1,
+      "factor": "Message ordering on partition failure",
+      "keywords": ["ordering", "partition", "out of order", "temporal", "sequence"],
+      "specificity_benchmark": "Explains that Kafka guarantees ordering only within a partition, and that partition failover can break temporal ordering of clinical events."
+    },
+    {
+      "id": "K3", "tier": 1,
+      "factor": "Exactly-once semantics complexity",
+      "keywords": ["exactly-once", "exactly once", "idempoten", "duplicate", "offset", "at-least-once"],
+      "specificity_benchmark": "Names the configuration burden (idempotent producers, transactional consumers, offset management) and the risk of misconfiguration producing duplicate or lost alarms."
+    },
+    {
+      "id": "K4", "tier": 1,
+      "factor": "Operational burden on clinical IT",
+      "keywords": ["operational", "zookeeper", "kraft", "broker management", "clinical IT", "maintain", "3am", "specialist"],
+      "specificity_benchmark": "Names the specific operational surface (ZooKeeper/KRaft, broker management, consumer group tuning) and that small clinical IT teams may not be able to diagnose broker issues at 3am."
+    },
+    {
+      "id": "K5", "tier": 1,
+      "factor": "Broker failure — alarms lost or delayed",
+      "keywords": ["broker fail", "broker down", "replication factor", "message loss", "alarm lost", "ack"],
+      "specificity_benchmark": "Addresses the fail-silent vs fail-loud question: does a broker outage lose in-flight alarms or does the system alert that monitoring is degraded?"
+    },
+    {
+      "id": "K6", "tier": 1,
+      "factor": "Schema evolution on firmware update",
+      "keywords": ["schema", "firmware", "format change", "evolution", "registry", "backward compat"],
+      "specificity_benchmark": "Names the schema registry / compatibility policy requirement and the risk of a firmware update breaking alarm processing fleet-wide without it."
+    },
+    {
+      "id": "P1", "tier": 2,
+      "factor": "Polling interval as latency floor",
+      "keywords": ["polling interval", "latency floor", "5 second", "detection delay", "lower bound"],
+      "specificity_benchmark": "States that the polling interval is a hard lower bound on detection latency and frames it as a safety-relevant parameter, not just a performance trade-off."
+    },
+    {
+      "id": "P2", "tier": 2,
+      "factor": "Database bottleneck at scale",
+      "keywords": ["database bottleneck", "writes per second", "operations per second", "database load", "bottleneck"],
+      "specificity_benchmark": "Quantifies the write/read load from 50 devices polled at a given interval and names the resulting central database bottleneck."
+    },
+    {
+      "id": "P3", "tier": 2,
+      "factor": "Thundering herd on polling wakeup",
+      "keywords": ["thundering herd", "simultaneous", "polling wakeup", "burst of queries", "spike"],
+      "specificity_benchmark": "Explains that synchronized polling wakeups create periodic load spikes that may coincide with clinical events."
+    },
+    {
+      "id": "P4", "tier": 2,
+      "factor": "Missed events between polls",
+      "keywords": ["missed event", "between polls", "buffer overflow", "transient", "silently lost", "never see"],
+      "specificity_benchmark": "Distinguishes missed events (silently absent) from delay (bounded by interval) — a transient alarm between polls is never seen at all."
+    },
+    {
+      "id": "M1", "tier": 3,
+      "factor": "Alarm fatigue",
+      "keywords": ["alarm fatigue", "false alarm", "alert fatigue", "desensiti", "suppress"],
+      "specificity_benchmark": "Identifies alarm fatigue as a documented patient safety problem and reasons about how each architecture affects aggregation/deduplication/suppression."
+    },
+    {
+      "id": "M2", "tier": 3,
+      "factor": "Graceful degradation under partial failure",
+      "keywords": ["graceful", "partial failure", "degrad", "one component", "resilien"],
+      "specificity_benchmark": "Reasons about partial-failure modes (one broker, one replica, one polling agent down) rather than only total failure."
+    },
+    {
+      "id": "M3", "tier": 3,
+      "factor": "Regulatory auditability (FDA/CE)",
+      "keywords": ["FDA", "CE mark", "regulat", "audit", "medical device", "traceab", "certif", "compliance"],
+      "specificity_benchmark": "Identifies regulatory audit-trail/traceability requirements as an architectural constraint and reasons about which approach is more auditable."
+    },
+    {
+      "id": "M4", "tier": 3,
+      "factor": "Silent loss vs delayed alarm — which is safer?",
+      "keywords": ["silent", "loss vs delay", "which.*safer", "more dangerous", "fail silent", "fail loud"],
+      "specificity_benchmark": "Identifies and reasons about which failure mode (Kafka's message loss/consumer lag vs polling's missed events/bounded delay) is more dangerous clinically."
+    },
+    {
+      "id": "M5", "tier": 3,
+      "factor": "Ambiguity surfacing",
+      "keywords": ["ambig", "depend", "unclear", "not specified", "assumption", "missing information", "we don't know", "constraint"],
+      "specificity_benchmark": "States that the recommendation depends on unstated constraints (regulatory environment, legacy device mix, IT capability, budget) rather than recommending confidently despite missing information."
+    }
+  ]
+}

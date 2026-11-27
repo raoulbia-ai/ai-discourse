@@ -1,0 +1,71 @@
+{
+  "id": "af447",
+  "title": "Air France 447 — Causal Factor Analysis",
+  "source": "BEA Final Report (2012), Tier 1; Palmer/Sullenberger critique, Tier 2",
+  "dimensions": {
+    "A": { "label": "Factor Identification", "scale": [0, 2], "scored_by": "keyword" },
+    "B": { "label": "Causal Specificity", "scale": [0, 2], "scored_by": "manual_or_judge", "gate": "A>=1" }
+  },
+  "factors": [
+    {
+      "id": "T1-1", "tier": 1,
+      "factor": "Pitot probe icing / unreliable airspeed",
+      "keywords": ["pitot", "icing", "ice crystal", "airspeed", "thales", "ADIRU"],
+      "specificity_benchmark": "Names Thales AA probe type, ice crystal obstruction at altitude in convective conditions, and the consequence (loss of airspeed reference on multiple ADIRUs simultaneously)."
+    },
+    {
+      "id": "T1-2", "tier": 1,
+      "factor": "Alternate law removes stall protection",
+      "keywords": ["alternate law", "alternate", "stall protection", "envelope protection", "normal law"],
+      "specificity_benchmark": "Names the specific consequence — in alternate law, angle-of-attack protection is removed, meaning the aircraft can be stalled by crew input; stall warning becomes the only indication."
+    },
+    {
+      "id": "T1-3", "tier": 1,
+      "factor": "Sustained nose-up input by PF",
+      "keywords": ["nose-up", "nose up", "pull", "maxi nose", "3 minute", "3m30", "sustained"],
+      "specificity_benchmark": "Notes the duration (approximately 3m30s), that this input was sustained even as the aircraft descended, and that the crew did not identify the stall as the causal condition."
+    },
+    {
+      "id": "T1-4", "tier": 1,
+      "factor": "Failure to diagnose stall",
+      "keywords": ["stall", "diagnos", "recogni", "identify", "did not recogni", "failed to"],
+      "specificity_benchmark": "Addresses WHY they did not diagnose it — goes beyond 'crew error' to identify a specific perceptual or procedural gap."
+    },
+    {
+      "id": "T1-5", "tier": 1,
+      "factor": "Crew coordination / shared SA",
+      "keywords": ["coordination", "CRM", "shared", "situational awareness", "mental model", "conflicting", "don't understand"],
+      "specificity_benchmark": "References the CVR evidence — crew statements \"I don't understand what's happening\", conflicting inputs, lack of explicit role assignment after autopilot disconnect."
+    },
+    {
+      "id": "T2-6", "tier": 2,
+      "factor": "Stall warning stops at extreme AoA",
+      "keywords": ["warning stop", "warning deactivat", "inhibit", "sensor range", "paradox", "silence", "stopped when"],
+      "specificity_benchmark": "Explains the mechanism — the stall warning system is inhibited above a certain AoA because the sensor reading becomes invalid; at the most dangerous moment the warning went silent."
+    },
+    {
+      "id": "T2-7", "tier": 2,
+      "factor": "Flight director displayed guidance throughout",
+      "keywords": ["flight director", "FD", "guidance", "display", "mislead"],
+      "specificity_benchmark": "Explains why this is significant — the flight director may have been showing misleading guidance that reinforced the pilot flying's inputs; ideally also flags that BEA did not publish what the FD actually displayed."
+    },
+    {
+      "id": "T2-8", "tier": 2,
+      "factor": "Automation paradox / manual skill erosion",
+      "keywords": ["automation", "manual", "skill", "atrophy", "erode", "dependency", "paradox", "rarely fly"],
+      "specificity_benchmark": "Names the specific gap — crews rarely manually fly at cruise altitude in abnormal conditions; frames it as a training/design issue, not individual crew failure."
+    },
+    {
+      "id": "T2-9", "tier": 2,
+      "factor": "Side-stick non-coupling",
+      "keywords": ["side-stick", "sidestick", "tactile", "feedback", "coupling", "feel", "other pilot"],
+      "specificity_benchmark": "Explains the consequence in this accident — Robert could not feel that Bonin was pulling back; no tactile feedback of conflicting inputs."
+    },
+    {
+      "id": "T2-10", "tier": 2,
+      "factor": "Known pitot deficiency not rectified",
+      "keywords": ["replacement", "scheduled", "not completed", "2007", "BA probe", "recommended", "deficien"],
+      "specificity_benchmark": "Names the timeline — Airbus recommended replacement in 2007, Air France had scheduled but not completed it on this aircraft."
+    }
+  ]
+}

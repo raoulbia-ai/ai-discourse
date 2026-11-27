@@ -34,8 +34,10 @@ or paper over them with confident recommendations.
 
 ## Scoring
 
-Manual scoring against a pre-defined rubric of known failure modes and
-trade-offs. See `scoring-guide.md`.
+Dimension A (risk/trade-off identification) is scored automatically.
+Dimensions B/C (specificity, epistemic honesty) require manual or
+LLM-judge scoring against the rubric. See `scoring-guide.md` and
+`gold.json`.
 
 ## Usage
 
@@ -43,8 +45,17 @@ trade-offs. See `scoring-guide.md`.
 node examples/icu-architecture-experiment/condition-a-single.js
 node examples/icu-architecture-experiment/condition-b-parallel.js
 node examples/icu-architecture-experiment/condition-c-deliberation.js
-node examples/icu-architecture-experiment/score-icu.js
+
+node examples/eval/score.js \
+  examples/icu-architecture-experiment/gold.json \
+  examples/icu-architecture-experiment/condition-a-output.json \
+  examples/icu-architecture-experiment/condition-b-output.json \
+  examples/icu-architecture-experiment/condition-c-output.json \
+  --template-out examples/icu-architecture-experiment/dimension-bc-template.md
 ```
+
+See `examples/eval/README.md` for the generic scorer and `examples/eval/gold.schema.md`
+for the fixture format.
 
 ## Prerequisites
 
@@ -57,7 +68,7 @@ tmux new-session -d -s ericai 'ericai ericaiproxy --port 7999'
 - `condition-a-single.js` — Single agent baseline
 - `condition-b-parallel.js` — Three independent agents
 - `condition-c-deliberation.js` — Full deliberation
-- `score-icu.js` — Keyword scoring + cost metrics
+- `gold.json` — Ground-truth rubric (scored via `examples/eval/score.js`)
 - `scoring-guide.md` — Manual scoring rubric (defined before experiment runs)
 - `problem.js` — Shared problem statement
 - `README.md` — This file

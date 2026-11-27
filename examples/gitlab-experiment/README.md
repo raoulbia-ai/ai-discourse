@@ -50,13 +50,19 @@ Source: https://about.gitlab.com/blog/postmortem-of-database-outage-of-january-3
 ## Scoring
 
 ```bash
-node examples/gitlab-experiment/score.js
+node examples/eval/score.js \
+  examples/gitlab-experiment/gold.json \
+  examples/gitlab-experiment/run-a-output.json \
+  examples/gitlab-experiment/run-b-output.json
 ```
 
-Scores both runs against the 12-factor rubric and prints:
+Scores both runs against the 12-factor rubric (`gold.json`) and prints:
 - Factors identified by single agent
 - Factors identified by deliberation
 - Coverage comparison
+
+See `examples/eval/README.md` for the generic scorer and `examples/eval/gold.schema.md`
+for the fixture format.
 
 ## Usage
 
@@ -68,7 +74,10 @@ node examples/gitlab-experiment/llm-gitlab-single-agent.js
 node examples/gitlab-experiment/llm-gitlab-deliberation.js
 
 # Score both
-node examples/gitlab-experiment/score.js
+node examples/eval/score.js \
+  examples/gitlab-experiment/gold.json \
+  examples/gitlab-experiment/run-a-output.json \
+  examples/gitlab-experiment/run-b-output.json
 ```
 
 ## Prerequisites
@@ -81,5 +90,5 @@ tmux new-session -d -s ericai 'ericai ericaiproxy --port 7999'
 
 - `llm-gitlab-single-agent.js` — Run A: single-agent baseline
 - `llm-gitlab-deliberation.js` — Run B: three-agent deliberation
-- `score.js` — Scoring script comparing both outputs against rubric
+- `gold.json` — Ground-truth rubric (scored via `examples/eval/score.js`)
 - `README.md` — This file

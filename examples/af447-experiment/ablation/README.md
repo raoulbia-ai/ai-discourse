@@ -37,8 +37,15 @@ node examples/af447-ablation/condition-b-parallel.js
 node examples/af447-ablation/condition-c-deliberation.js
 
 # Score and compare
-node examples/af447-ablation/score-ablation.js
+node examples/eval/score.js \
+  examples/af447-experiment/gold.json \
+  examples/af447-experiment/ablation/condition-a-output.json \
+  examples/af447-experiment/ablation/condition-b-output.json \
+  examples/af447-experiment/ablation/condition-c-output.json
 ```
+
+See `examples/eval/README.md` for the generic scorer and `examples/eval/gold.schema.md`
+for the fixture format.
 
 ## Prerequisites
 
@@ -51,5 +58,7 @@ tmux new-session -d -s ericai 'ericai ericaiproxy --port 7999'
 - `condition-a-single.js` — Single agent baseline
 - `condition-b-parallel.js` — Three independent agents (no interaction)
 - `condition-c-deliberation.js` — Full deliberation (4 agents, 4 cycles)
-- `score-ablation.js` — Scores all three conditions and prints comparison
 - `README.md` — This file
+
+Scoring rubric lives at `../gold.json` (shared with the non-ablation AF447 runs)
+and is scored via `examples/eval/score.js`.
