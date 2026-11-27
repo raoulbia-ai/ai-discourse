@@ -21,6 +21,34 @@ challenged and whether it was resolved.
 Don't use it for: single-step tasks, workflow automation, or anything that
 needs a fast real-time response (a cycle takes seconds to minutes).
 
+## Run this in a sandbox, not your main environment
+
+This has real-world side effects beyond generating text — treat it like
+any other code execution, not a harmless read:
+
+- **`runCycle()` makes real network calls** to whatever `BASE_URL` points
+  at. On a paid provider this costs money per call, and nothing stops you
+  from looping indefinitely unless you bound it. Use
+  `createInstitution({ maxCycles })` for a hard stop, and default to a
+  small, fixed cycle count (2-4) unless explicitly told to run more.
+- **`api/server.js` opens a listening port.** Auth is opt-in — off unless
+  `API_KEY` is set (`api/middleware/auth.js`). If you start it, set
+  `API_KEY` first and don't bind it beyond localhost without explicit
+  confirmation from whoever you're doing this for.
+- **State persists to disk.** `createStore(dataDir)` writes JSON/JSONL
+  files to whatever directory you give it. For a first run or exploration,
+  use a disposable directory (`fs.mkdtempSync(path.join(os.tmpdir(), ...))`
+  — what most `examples/*.js` already do) rather than a shared or
+  production data directory, so you don't accumulate or corrupt
+  long-lived institutional state you didn't mean to create.
+
+If you are an autonomous agent deciding to run this yourself (not a human
+typing commands): run it in a sandboxed or disposable environment
+(container, VM, throwaway directory) rather than the primary workspace,
+especially on a first run — and confirm before anything that costs money
+(repeated LLM calls) or opens network exposure (starting the API server
+on a non-localhost interface).
+
 ## The one pattern everything is built from
 
 ```javascript
@@ -102,12 +130,13 @@ permissive until you opt in, then actually enforced.
 npm install
 npm test                                  # 242 tests
 node examples/quickstart.js               # no LLM needed
-node examples/llm-brief-review.js         # needs BASE_URL/MODEL (see below)
+cp .env.example .env                      # then edit BASE_URL/MODEL/API_KEY
+source .env && node examples/llm-brief-review.js
 ```
 
 LLM-backed examples read `BASE_URL`, `MODEL`, `API_KEY` from the
 environment (any OpenAI-compatible endpoint — vLLM, Ollama, OpenAI).
-See `README.md` for setup.
+See `.env.example` and `README.md` for setup.
 
 ## Further reading
 

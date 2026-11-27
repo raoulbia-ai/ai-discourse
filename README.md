@@ -6,7 +6,7 @@ This system does not orchestrate agents to complete tasks. It organizes agents i
 
 Agents don't chat — they submit typed interventions into shared proceedings. They interpret, challenge, introduce evidence, and revise positions. The system tracks what was said, what was contested, and what survived scrutiny. Understanding is versioned, not overwritten.
 
-> **Status:** Experimental. Functional and tested (158 tests), but not production-hardened.
+> **Status:** Experimental. Functional and tested (242 tests), but not production-hardened.
 
 ---
 
@@ -72,23 +72,54 @@ The result is not just a recommendation, but a **revised understanding of the pr
 
 ```bash
 npm install
+npm test                      # 242 tests — confirms the install is sound
 node examples/quickstart.js
 ```
 
-This confirms the system is functional. To see real multi-agent reasoning with an LLM:
+This confirms the system is functional, with no LLM required — `quickstart.js` uses a
+scripted agent with fixed responses.
+
+### Connect a real LLM
+
+Agents call any OpenAI-compatible endpoint (vLLM, Ollama, OpenAI, etc.) — nothing is
+bundled. Copy `.env.example` to `.env`, point it at your endpoint, then run any
+`examples/llm-*.js` script:
 
 ```bash
-node examples/llm-incident-reasoning.js
+cp .env.example .env
+# edit .env: set BASE_URL, MODEL, and API_KEY (if your provider needs one)
+
+source .env && node examples/llm-incident-reasoning.js
 ```
 
 To see reasoning continue across separate runs:
 
 ```bash
-node examples/llm-incident-initial.js    # Part 1: initial investigation → synthesis v1
-node examples/llm-incident-resume.js     # Part 2: new evidence → revised synthesis v2
+source .env && node examples/llm-incident-initial.js    # Part 1: initial investigation → synthesis v1
+source .env && node examples/llm-incident-resume.js      # Part 2: new evidence → revised synthesis v2
 ```
 
 Continuation happens by reusing the same data directory and proceeding — no special mode required.
+
+### Build your own use case
+
+Don't start from a blank file — copy the closest existing example and change the
+system prompts, proceeding title, and input data. See
+[`AGENTS.md`](AGENTS.md) for a request → example lookup table, or the
+[integration guide](docs/integration/how-to-plug-into-your-existing-ai-stack.md)
+for the full pattern and a 20-line copy-paste template.
+
+### Exposing it as a service
+
+`api/server.js` runs the REST API. Authentication is **opt-in and off by default** —
+set `API_KEY` before running it anywhere reachable beyond localhost, or anyone who
+can reach the port can write to it:
+
+```bash
+DATA_DIR=./data PORT=3000 API_KEY=<something-random> node api/server.js
+```
+
+See `SECURITY.md` for what this does and doesn't protect against.
 
 ---
 
@@ -272,14 +303,17 @@ The refactor improved modularity without changing the system's identity. Nothing
 
 | Doc | Purpose |
 |-----|---------|
+| [AGENTS.md](AGENTS.md) | Orientation for an AI agent deciding how to use this repo |
 | [Integration Guide](docs/integration/how-to-plug-into-your-existing-ai-stack.md) | Plug this into your existing AI stack |
 | [Demo Narrative](docs/demo/incident-reasoning-demo-narrative.md) | Why this is different from chat — with real LLM output |
 | [Memory Model](docs/concepts/memory.md) | What "memory" means in this system |
+| [Examples index](examples/README.md) | What's in `examples/` — demos vs. controlled experiments |
+| [CHANGELOG](CHANGELOG.md) | What changed recently and why |
 
 ## Tests
 
 ```bash
-npm test    # 158 tests
+npm test    # 242 tests
 ```
 
 ---
@@ -293,6 +327,6 @@ npm test    # 158 tests
 | `storage/` | File-based persistence (JSON + JSONL, atomic writes) |
 | `adapters/` | LLM integration (OpenAI-compatible) |
 | `api/` | REST API (Express) |
-| `test/` | 158 tests — schemas, storage, engines, runtime, API, public contract |
+| `test/` | 242 tests — schemas, storage, engines, runtime, API, public contract, adapters |
 | `examples/` | Deterministic + LLM-powered examples |
 | `docs/` | Integration guide, demo narrative, memory model |
