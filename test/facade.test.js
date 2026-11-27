@@ -54,6 +54,10 @@ describe('Public Contract', () => {
         'getAgentIds',
         'getAgenda', 'updateAttention',
         'addRule', 'getHealth',
+        'getAgentRole', 'listAgentRoles',
+        'postStewardshipAction', 'getActiveStewardshipActions',
+        'closeProceeding', 'getClosureRecord', 'getGovernanceDenials',
+        'updateAgentReputation',
       ];
       for (const method of extended) {
         assert.equal(typeof institution[method], 'function', `Missing extended method: ${method}`);
@@ -141,6 +145,97 @@ describe('Public Contract', () => {
         /Cannot transition/
       );
     });
+
+    it('gates direct transition to settled behind settlement_policy', () => {
+      institution.addRule({
+        name: 'No Settlement With Open Work',
+        category: 'settlement_policy',
+        description: 'Must resolve obligations first.',
+        enforcement: { mode: 'hard_block', message: 'Open obligations remain.' },
+      });
+      const proc = institution.openProceeding({ title: 'Settlement Gate Test' });
+      institution.transitionProceeding(proc.id, 'under_examination');
+      institution.transitionProceeding(proc.id, 'provisionally_synthesized');
+      institution.transitionProceeding(proc.id, 'stable');
+      institution.createObligation({ proceeding_id: proc.id, assigned_agent_id: 'a1', description: 'Check.' });
+
+      assert.throws(
+        () => institution.transitionProceeding(proc.id, 'settled'),
+        /Governance violation/
+      );
+    });
+  });
+
+  describe('closeProceeding + getClosureRecord', () => {
+    it('writes a closure record and transitions the proceeding', () => {
+      const proc = institution.openProceeding({ title: 'Close Test' });
+      institution.transitionProceeding(proc.id, 'under_examination');
+      institution.transitionProceeding(proc.id, 'provisionally_synthesized');
+      institution.transitionProceeding(proc.id, 'stable');
+      const syn = institution.updateSynthesis({
+        proceeding_id: proc.id, updated_by: 'chronicler', primary_reading: 'Final reading.',
+      });
+
+      const { proceeding, closure } = institution.closeProceeding(proc.id, {
+        closure_type: 'full_settlement',
+        closed_by: 'chronicler',
+        final_synthesis_id: syn.id,
+        rationale: 'Sufficiently examined.',
+      });
+
+      assert.equal(proceeding.status, 'settled');
+      assert.equal(proceeding.closure_record_id, closure.id);
+      assert.equal(institution.getClosureRecord(proc.id).id, closure.id);
+    });
+
+    it('is blocked by settlement_policy just like a direct transition', () => {
+      institution.addRule({
+        name: 'No Settlement With Open Work',
+        category: 'settlement_policy',
+        description: 'Must resolve obligations first.',
+        enforcement: { mode: 'hard_block', message: 'Open obligations remain.' },
+      });
+      const proc = institution.openProceeding({ title: 'Close Gate Test' });
+      institution.transitionProceeding(proc.id, 'under_examination');
+      institution.transitionProceeding(proc.id, 'provisionally_synthesized');
+      institution.transitionProceeding(proc.id, 'stable');
+      institution.createObligation({ proceeding_id: proc.id, assigned_agent_id: 'a1', description: 'Check.' });
+
+      assert.throws(
+        () => institution.closeProceeding(proc.id, {
+          closure_type: 'full_settlement', closed_by: 'chronicler',
+          final_synthesis_id: 'syn_x', rationale: 'r',
+        }),
+        /Governance violation/
+      );
+    });
+
+    it('returns null for a proceeding never closed', () => {
+      const proc = institution.openProceeding({ title: 'Never Closed' });
+      assert.equal(institution.getClosureRecord(proc.id), null);
+    });
+  });
+
+  describe('getGovernanceDenials', () => {
+    it('returns an audit trail of blocked actions', () => {
+      institution.addRule({
+        name: 'Block ungrounded escalation',
+        category: 'intervention_validity',
+        description: 'Escalation needs grounds.',
+        applies_to: ['escalate'],
+        enforcement: { mode: 'hard_block', message: 'Need grounds.' },
+      });
+      const proc = institution.openProceeding({ title: 'Denial Audit Test' });
+
+      assert.throws(() => institution.submitIntervention({
+        proceeding_id: proc.id, type: 'escalate', agent_id: 'agent-x', summary: 's', content: 'c',
+      }));
+
+      const denials = institution.getGovernanceDenials({ agent_id: 'agent-x' });
+      assert.equal(denials.length, 1);
+      assert.equal(denials[0].kind, 'intervention_validity');
+      assert.equal(denials[0].proceeding_id, proc.id);
+    });
   });
 
   describe('submitIntervention + listInterventions', () => {
@@ -193,6 +288,29 @@ describe('Public Contract', () => {
         /Governance violation|requires grounds/
       );
     });
+
+    it('enforces rate_discipline rules', () => {
+      institution.addRule({
+        name: 'No Flooding',
+        category: 'rate_discipline',
+        description: 'One voice should not dominate discourse.',
+        enforcement: { mode: 'hard_block', message: 'Rate limit exceeded.', max_count: 1, window_minutes: 60 },
+      });
+      const proc = institution.openProceeding({ title: 'Rate Discipline Facade Test' });
+
+      institution.submitIntervention({
+        proceeding_id: proc.id, type: 'introduce_evidence', agent_id: 'flooder',
+        summary: 's1', content: 'c1', grounds: { evidence_refs: ['r1'] },
+      });
+
+      assert.throws(
+        () => institution.submitIntervention({
+          proceeding_id: proc.id, type: 'introduce_evidence', agent_id: 'flooder',
+          summary: 's2', content: 'c2', grounds: { evidence_refs: ['r2'] },
+        }),
+        /Governance violation/
+      );
+    });
   });
 
   describe('getSynthesis + updateSynthesis', () => {
@@ -215,6 +333,35 @@ describe('Public Contract', () => {
       const syn = institution.getSynthesis(proc.id);
       assert.equal(syn.version, 2);
       assert.equal(syn.primary_reading, 'Revised reading.');
+    });
+
+    it('enforces dissent_protection: preserved dissent cannot be silently dropped', () => {
+      institution.addRule({
+        name: 'Preserve Dissent',
+        category: 'dissent_protection',
+        description: 'Minority views must not be silently dropped.',
+        enforcement: { mode: 'hard_block', message: 'Dissent would be dropped.' },
+      });
+      const proc = institution.openProceeding({ title: 'Dissent Facade Test' });
+      institution.updateSynthesis({
+        proceeding_id: proc.id, updated_by: 'chronicler', primary_reading: 'Initial.',
+        preserved_dissent: [{ label: 'minority', summary: 'Alternative hypothesis.' }],
+      });
+
+      assert.throws(
+        () => institution.updateSynthesis({
+          proceeding_id: proc.id, updated_by: 'chronicler', primary_reading: 'Revised.',
+          preserved_dissent: [],
+        }),
+        /Governance violation/
+      );
+
+      // Explicit override is allowed
+      const overridden = institution.updateSynthesis({
+        proceeding_id: proc.id, updated_by: 'chronicler', primary_reading: 'Revised.',
+        preserved_dissent: [], override_dissent_removal: true,
+      });
+      assert.equal(overridden.preserved_dissent.length, 0);
     });
   });
 
@@ -242,6 +389,28 @@ describe('Public Contract', () => {
       const resolved = institution.resolveObligation(obl.id, 'answered');
       assert.equal(resolved.status, 'answered');
     });
+
+    it('enforces obligation_policy rules', () => {
+      institution.addRule({
+        name: 'Obligations Must Have a Bound',
+        category: 'obligation_policy',
+        description: 'No open-ended investigative work.',
+        enforcement: { mode: 'hard_block', message: 'ttl_hours is required.' },
+      });
+      const proc = institution.openProceeding({ title: 'Bounded Obligation Test' });
+
+      assert.throws(
+        () => institution.createObligation({
+          proceeding_id: proc.id, assigned_agent_id: 'analyst', description: 'Check.',
+        }),
+        /Governance violation/
+      );
+
+      const ok = institution.createObligation({
+        proceeding_id: proc.id, assigned_agent_id: 'analyst', description: 'Check.', ttl_hours: 6,
+      });
+      assert.equal(ok.status, 'open');
+    });
   });
 
   describe('updateAttention + getAgenda', () => {
@@ -253,6 +422,26 @@ describe('Public Contract', () => {
 
       const agenda = institution.getAgenda();
       assert.equal(agenda[0].id, p2.id);
+    });
+
+    it('blocks a priority increase while an active cool action and attention_policy rule exist', () => {
+      institution.addRule({
+        name: 'Attention Changes Respect Stewardship',
+        category: 'attention_policy',
+        description: 'Cooling actions block priority increases.',
+        enforcement: { mode: 'hard_block', message: 'Proceeding is cooling.' },
+      });
+      const proc = institution.openProceeding({ title: 'Cooling Facade Test' });
+      institution.updateAttention(proc.id, { priority: 0.2 });
+
+      institution.postStewardshipAction({
+        agent_id: 'steward', action: 'cool', proceeding_id: proc.id, reason: 'Too hot.',
+      });
+
+      assert.throws(
+        () => institution.updateAttention(proc.id, { priority: 0.9 }),
+        /Governance violation/
+      );
     });
   });
 
@@ -348,6 +537,107 @@ describe('Public Contract', () => {
     });
   });
 
+  describe('agent roles ("agent cards")', () => {
+    it('registerAgent persists a role when provided', () => {
+      institution.registerAgent({
+        id: 'geographer',
+        evaluate: async () => ({ interventions: [], obligations: [] }),
+        role: {
+          kind: 'analytic',
+          capabilities: ['interpret_geospatial_events'],
+          intervention_rights: ['interpret', 'introduce_evidence'],
+        },
+      });
+
+      const role = institution.getAgentRole('geographer');
+      assert.equal(role.kind, 'analytic');
+      assert.deepEqual(role.intervention_rights, ['interpret', 'introduce_evidence']);
+    });
+
+    it('returns null for an agent registered without a role', () => {
+      institution.registerAgent({ id: 'no-role', evaluate: async () => ({ interventions: [], obligations: [] }) });
+      assert.equal(institution.getAgentRole('no-role'), null);
+    });
+
+    it('listAgentRoles lists all declared roles', () => {
+      institution.registerAgent({
+        id: 'a', evaluate: async () => ({ interventions: [], obligations: [] }),
+        role: { kind: 'analytic', intervention_rights: ['interpret'] },
+      });
+      institution.registerAgent({
+        id: 'b', evaluate: async () => ({ interventions: [], obligations: [] }),
+        role: { kind: 'stewardship', intervention_rights: ['escalate'] },
+      });
+      assert.equal(institution.listAgentRoles().length, 2);
+    });
+
+    it('updateAgentReputation merges metrics onto a registered role', () => {
+      institution.registerAgent({
+        id: 'geographer', evaluate: async () => ({ interventions: [], obligations: [] }),
+        role: { kind: 'analytic', intervention_rights: ['interpret'] },
+      });
+      institution.updateAgentReputation('geographer', { reliability_score: 0.9 });
+      const role = institution.getAgentRole('geographer');
+      assert.equal(role.reputation.reliability_score, 0.9);
+    });
+
+    it('submitIntervention enforces the agent\'s declared intervention rights', () => {
+      institution.registerAgent({
+        id: 'geographer',
+        evaluate: async () => ({ interventions: [], obligations: [] }),
+        role: { kind: 'analytic', intervention_rights: ['interpret'] },
+      });
+      const proc = institution.openProceeding({ title: 'Role Enforcement Test' });
+
+      assert.throws(
+        () => institution.submitIntervention({
+          proceeding_id: proc.id, type: 'escalate', agent_id: 'geographer',
+          summary: 's', content: 'c',
+        }),
+        /not permitted to submit "escalate"/
+      );
+
+      // The permitted type still works
+      const ok = institution.submitIntervention({
+        proceeding_id: proc.id, type: 'interpret', agent_id: 'geographer',
+        summary: 's', content: 'c', grounds: { evidence_refs: ['r1'] },
+      });
+      assert.equal(ok.type, 'interpret');
+    });
+
+    it('submitIntervention is unrestricted for agents with no declared role', () => {
+      institution.registerAgent({ id: 'freeform', evaluate: async () => ({ interventions: [], obligations: [] }) });
+      const proc = institution.openProceeding({ title: 'No Role Test' });
+
+      const result = institution.submitIntervention({
+        proceeding_id: proc.id, type: 'escalate', agent_id: 'freeform',
+        summary: 's', content: 'c', grounds: { evidence_refs: ['r1'] },
+      });
+      assert.equal(result.type, 'escalate');
+    });
+
+    it('runCycle records a role-violation as an error rather than crashing the cycle', async () => {
+      const proc = institution.openProceeding({ title: 'Role Violation In Cycle' });
+      institution.registerAgent({
+        id: 'restricted',
+        role: { kind: 'analytic', intervention_rights: ['interpret'] },
+        async evaluate() {
+          return {
+            interventions: [{
+              proceeding_id: proc.id, type: 'escalate', summary: 's', content: 'c',
+            }],
+            obligations: [],
+          };
+        },
+      });
+
+      const result = await institution.runCycle();
+      assert.equal(result.interventions_submitted, 0);
+      assert.equal(result.errors.length, 1);
+      assert.match(result.errors[0].error, /not permitted to submit "escalate"/);
+    });
+  });
+
   describe('institutional chain enforcement', () => {
     it('rejects runCycle with no active proceedings', async () => {
       institution.registerAgent({ id: 'a', evaluate: async () => ({ interventions: [], obligations: [] }) });
@@ -372,6 +662,32 @@ describe('Public Contract', () => {
       institution.registerAgent({ id: 'a', evaluate: async () => ({ interventions: [], obligations: [] }) });
       const result = await institution.runCycle();
       assert.equal(result.chain.proceedings, 2);
+    });
+  });
+
+  describe('execution budget (maxCycles)', () => {
+    it('is unbounded by default', async () => {
+      institution.openProceeding({ title: 'Unbounded Test' });
+      institution.registerAgent({ id: 'a', evaluate: async () => ({ interventions: [], obligations: [] }) });
+      await institution.runCycle();
+      await institution.runCycle();
+      await institution.runCycle();
+      // No throw — three cycles ran with no maxCycles configured
+    });
+
+    it('throws once the configured budget is reached', async () => {
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'discourse-budget-'));
+      const store = createStore(tmpDir);
+      const bounded = createInstitution({ store, maxCycles: 2 });
+      bounded.openProceeding({ title: 'Bounded Test' });
+      bounded.registerAgent({ id: 'a', evaluate: async () => ({ interventions: [], obligations: [] }) });
+
+      await bounded.runCycle();
+      await bounded.runCycle();
+      await assert.rejects(
+        () => bounded.runCycle(),
+        /Execution budget exceeded: maxCycles \(2\) reached/
+      );
     });
   });
 

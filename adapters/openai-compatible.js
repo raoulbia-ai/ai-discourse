@@ -46,6 +46,7 @@ function createLLMAgent(opts) {
     model,
     apiKey,
     systemPrompt,
+    promptVersion = null,
     temperature = 0.3,
     maxTokens = 4096,
   } = opts;
@@ -55,16 +56,25 @@ function createLLMAgent(opts) {
     async evaluate(context) {
       const prompt = buildPrompt(id, context, systemPrompt);
       const response = await callLLM(baseUrl, model, apiKey, prompt, temperature, maxTokens);
-      const result = parseResponse(id, context, response);
+      let result = parseResponse(id, context, response);
 
       // Single retry on parse failure (empty result from non-empty response)
       if (result.interventions.length === 0 && response && response.trim().length > 20 && result._diagnostics?.parse_failed) {
         const retryResponse = await callLLM(baseUrl, model, apiKey, prompt, temperature, maxTokens);
-        const retryResult = parseResponse(id, context, retryResponse);
-        retryResult._diagnostics = retryResult._diagnostics || {};
-        retryResult._diagnostics.retried = true;
-        return retryResult;
+        result = parseResponse(id, context, retryResponse);
+        result._diagnostics = result._diagnostics || {};
+        result._diagnostics.retried = true;
       }
+
+      // Stamp provenance: which model/prompt version produced these interventions.
+      // Recorded on the record itself (see intervention.schema.json), not just
+      // in an external experiment log — see Stage 5 "treat prompts/model
+      // versions as deployable config" in the agentic-ai-engineering-framework.
+      result.interventions = result.interventions.map(int => ({
+        ...int,
+        model,
+        prompt_version: promptVersion,
+      }));
 
       return result;
     },

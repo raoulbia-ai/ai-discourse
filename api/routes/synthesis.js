@@ -12,6 +12,11 @@ function synthesisRoutes(inst) {
   // Update synthesis for a proceeding
   router.post('/update', (req, res) => {
     try {
+      const previous = inst.synthesis.latest(req.body.proceeding_id);
+      const check = inst.governance.checkSynthesisDissent(req.body.proceeding_id, req.body, previous);
+      if (!check.allowed) {
+        return res.status(403).json({ error: 'Governance violation', violations: check.violations });
+      }
       const syn = inst.synthesis.update(req.body);
       res.status(201).json(syn);
     } catch (e) {

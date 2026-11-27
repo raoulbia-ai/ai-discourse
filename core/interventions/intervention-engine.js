@@ -78,6 +78,8 @@ class InterventionEngine {
       targets: data.targets || [],
       grounds: data.grounds || null,
       confidence: data.confidence !== undefined ? data.confidence : null,
+      model: data.model || null,
+      prompt_version: data.prompt_version || null,
       legitimacy: {
         grounded: GROUNDED_TYPES.includes(data.type) ? true : null,
         corroboration_state: 'unverified',

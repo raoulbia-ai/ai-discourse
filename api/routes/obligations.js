@@ -34,6 +34,10 @@ function obligationsRoutes(inst) {
   // Create obligation
   router.post('/', (req, res) => {
     try {
+      const check = inst.governance.checkObligation(req.body);
+      if (!check.allowed) {
+        return res.status(403).json({ error: 'Governance violation', violations: check.violations });
+      }
       const obl = inst.obligations.create(req.body);
       res.status(201).json(obl);
     } catch (e) {

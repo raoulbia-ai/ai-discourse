@@ -4,6 +4,7 @@ const express = require('express');
 const { createStore } = require('../storage');
 const { createInstitution } = require('../core');
 const { apiKeyAuth } = require('./middleware/auth');
+const { idempotency } = require('./middleware/idempotency');
 
 // Route factories
 const proceedingsRoutes = require('./routes/proceedings');
@@ -15,6 +16,7 @@ const agendaRoutes = require('./routes/agenda');
 const memoryRoutes = require('./routes/memory');
 const cyclesRoutes = require('./routes/cycles');
 const signalsRoutes = require('./routes/signals');
+const agentsRoutes = require('./routes/agents');
 
 /**
  * Create an Express app with all institutional API routes mounted.
@@ -40,6 +42,10 @@ function createApp(opts) {
   // see SECURITY.md and api/middleware/auth.js.
   app.use(prefix, apiKeyAuth(apiKey));
 
+  // Idempotency: no-op unless a client sends Idempotency-Key — see
+  // api/middleware/idempotency.js for scope/limitations.
+  app.use(prefix, idempotency());
+
   // Mount routes
   app.use(`${prefix}/signals`, signalsRoutes(store));
   app.use(`${prefix}/proceedings`, proceedingsRoutes(inst));
@@ -50,6 +56,7 @@ function createApp(opts) {
   app.use(`${prefix}/agenda`, agendaRoutes(inst));
   app.use(`${prefix}/memory`, memoryRoutes(inst));
   app.use(`${prefix}/cycles`, cyclesRoutes(store));
+  app.use(`${prefix}/agents`, agentsRoutes(inst));
 
   return { app, store, institution: inst };
 }
@@ -71,6 +78,7 @@ if (require.main === module) {
     console.log(`AI Discourse Infrastructure API running on port ${port}`);
     console.log(`  Data directory: ${dataDir}`);
     console.log(`  Auth: ${process.env.API_KEY ? 'API key required' : 'DISABLED (set API_KEY to enable)'}`);
-    console.log(`  Endpoints: /api/v1/{signals,proceedings,interventions,obligations,synthesis,governance,agenda,memory,cycles}`);
+    console.log(`  Endpoints: /api/v1/{signals,proceedings,interventions,obligations,synthesis,governance,agenda,memory,cycles,agents}`);
+    console.log(`  Extras: proceedings/:id/close, proceedings/:id/closure, governance/denials`);
   });
 }

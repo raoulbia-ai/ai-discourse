@@ -48,10 +48,23 @@ class Institution {
     this._engines = _createEngines(opts.store);
     this._agents = new Map();
     this._maxParallel = opts.maxParallelAgents || 3;
+    this._maxCycles = opts.maxCycles !== undefined ? opts.maxCycles : null;
     this._stateManager = new StateManager(opts.store);
   }
 
   // ─── Core Operations (Public API) ───
+
+  /**
+   * Throw a governance-violation error if a check failed. Centralizes the
+   * "check -> throw with joined messages" pattern used across every
+   * enforcement point below.
+   */
+  _enforce(check) {
+    if (!check.allowed) {
+      const msgs = check.violations.map(v => v.message).join('; ');
+      throw new Error(`Governance violation: ${msgs}`);
+    }
+  }
 
   /**
    * Open a new proceeding.
@@ -84,12 +97,9 @@ class Institution {
    * @param {{ proceeding_id: string, type: string, agent_id: string, summary: string, content: string, targets?: string[], grounds?: object, confidence?: number }} opts
    */
   submitIntervention(opts) {
-    // Check governance rules
-    const check = this._engines.governance.checkIntervention(opts);
-    if (!check.allowed) {
-      const msgs = check.violations.map(v => v.message).join('; ');
-      throw new Error(`Governance violation: ${msgs}`);
-    }
+    this._enforce(this._engines.governance.checkIntervention(opts));
+    this._enforce(this._engines.governance.checkAgentRights(opts));
+    this._enforce(this._engines.governance.checkRateDiscipline(opts));
     return this._engines.interventions.submit(opts);
   }
 
@@ -98,6 +108,7 @@ class Institution {
    * @param {{ proceeding_id: string, assigned_agent_id: string, description: string, priority?: number, ttl_hours?: number }} opts
    */
   createObligation(opts) {
+    this._enforce(this._engines.governance.checkObligation(opts));
     return this._engines.obligations.create(opts);
   }
 
@@ -120,9 +131,11 @@ class Institution {
 
   /**
    * Update the synthesis for a proceeding.
-   * @param {{ proceeding_id: string, updated_by: string, primary_reading: string, supporting_points?: string[], uncertainties?: string[], preserved_dissent?: object[] }} opts
+   * @param {{ proceeding_id: string, updated_by: string, primary_reading: string, supporting_points?: string[], uncertainties?: string[], preserved_dissent?: object[], override_dissent_removal?: boolean }} opts
    */
   updateSynthesis(opts) {
+    const previous = this._engines.synthesis.latest(opts.proceeding_id);
+    this._enforce(this._engines.governance.checkSynthesisDissent(opts.proceeding_id, opts, previous));
     return this._engines.synthesis.update(opts);
   }
 
@@ -150,6 +163,24 @@ class Institution {
    */
   addRule(rule) {
     return this._engines.governance.addRule(rule);
+  }
+
+  /**
+   * Post a stewardship action (elevate, cool, preserve_dissent, request_review)
+   * on a proceeding. "cool" and "preserve_dissent" are enforced — see
+   * governance.checkAttentionChange() / checkSynthesisDissent() — once the
+   * corresponding attention_policy/dissent_protection rule is also active.
+   * @param {{ agent_id: string, action: string, proceeding_id: string, reason: string, duration_hours?: number }} data
+   */
+  postStewardshipAction(data) {
+    return this._engines.governance.postAction(data);
+  }
+
+  /**
+   * Get currently active (non-expired) stewardship actions.
+   */
+  getActiveStewardshipActions() {
+    return this._engines.governance.getActiveActions();
   }
 
   /**
@@ -182,6 +213,8 @@ class Institution {
    * @param {{ priority?: number, urgency?: number, novelty?: number }} attention
    */
   updateAttention(proceedingId, attention) {
+    const current = this._engines.proceedings.get(proceedingId).attention || {};
+    this._enforce(this._engines.governance.checkAttentionChange(proceedingId, attention, current));
     return this._engines.proceedings.updateAttention(proceedingId, attention);
   }
 
@@ -194,11 +227,56 @@ class Institution {
    * letting the cycle runner and agents drive state transitions
    * through typed interventions (escalate, defer, propose_settlement).
    *
+   * Transitioning to "settled" is gated by settlement_policy governance
+   * rules (see closeProceeding() for the full draft/commit path that also
+   * records a closure_record).
+   *
    * @param {string} proceedingId
    * @param {string} newStatus - Must be a valid transition from current state
    */
   transitionProceeding(proceedingId, newStatus) {
+    if (newStatus === 'settled') {
+      this._enforce(this._engines.governance.checkSettlement(proceedingId));
+    }
     return this._engines.proceedings.transition(proceedingId, newStatus);
+  }
+
+  /**
+   * Close a proceeding: check settlement_policy, write a closure_record
+   * (what was decided, what remains uncertain, when to reopen), then
+   * transition the proceeding's status. This is the draft/commit path for
+   * the most consequential state change a proceeding undergoes — prefer
+   * this over a raw transitionProceeding(id, 'settled') call so the
+   * decision is always inspectable, not just implied by a status flip.
+   *
+   * @param {string} proceedingId
+   * @param {{ closure_type: string, closed_by: string, final_synthesis_id: string, rationale: string, residual_uncertainties?: string[], preserved_dissent?: object[], reopening_conditions?: string[], target_status?: string }} data
+   */
+  closeProceeding(proceedingId, data) {
+    this._enforce(this._engines.governance.checkSettlement(proceedingId));
+    const record = this._engines.closure.close({ ...data, proceeding_id: proceedingId });
+    const proc = this._engines.proceedings.transition(proceedingId, data.target_status || 'settled');
+    proc.closure_record_id = record.id;
+    this._store.saveProceeding(proc);
+    return { proceeding: proc, closure: record };
+  }
+
+  /**
+   * Get the closure record for a proceeding, or null if it hasn't been closed.
+   */
+  getClosureRecord(proceedingId) {
+    return this._engines.closure.get(proceedingId);
+  }
+
+  /**
+   * List governance denials — the audit trail of blocked actions (which
+   * agent, which proceeding, which rule, when). See the Operate stage
+   * readiness question: "can we identify and investigate unauthorized
+   * actions?"
+   * @param {{ agent_id?: string, proceeding_id?: string, kind?: string }} [filters]
+   */
+  getGovernanceDenials(filters) {
+    return this._engines.governance.listDenials(filters);
   }
 
   // ─── Agent Registration ───
@@ -209,12 +287,42 @@ class Institution {
    * Agents must implement:
    *   { id: string, evaluate: async (context) => { interventions: [], obligations: [] } }
    *
-   * @param {{ id: string, evaluate: Function }} agent
+   * Optionally declare a role ("agent card") — capabilities, intervention
+   * rights, reputation — which becomes an enforced boundary, not just a
+   * prompting convention: see submitIntervention() / governance.checkAgentRights().
+   *
+   * @param {{ id: string, evaluate: Function, role?: { kind: string, capabilities?: string[], intervention_rights: string[], reputation?: object } }} agent
    */
   registerAgent(agent) {
     if (!agent.id) throw new Error('Agent must have an id');
     if (typeof agent.evaluate !== 'function') throw new Error('Agent must implement evaluate(context)');
     this._agents.set(agent.id, agent);
+    if (agent.role) {
+      this._engines.agentRoles.register({ id: agent.id, ...agent.role });
+    }
+  }
+
+  /**
+   * Get an agent's declared role ("agent card"), or null if none is registered.
+   */
+  getAgentRole(agentId) {
+    return this._engines.agentRoles.get(agentId);
+  }
+
+  /**
+   * List all declared agent roles.
+   */
+  listAgentRoles() {
+    return this._engines.agentRoles.list();
+  }
+
+  /**
+   * Update an agent's reputation metrics (see AgentRoleEngine.updateReputation).
+   * @param {string} agentId
+   * @param {{ reliability_score?: number, false_escalation_rate?: number, confirmed_contribution_rate?: number }} reputation
+   */
+  updateAgentReputation(agentId, reputation) {
+    return this._engines.agentRoles.updateReputation(agentId, reputation);
   }
 
   /**
@@ -238,6 +346,16 @@ class Institution {
     const agentIds = this.getAgentIds();
     if (agentIds.length === 0) {
       throw new Error('No agents registered. Call registerAgent() first.');
+    }
+
+    // Execution budget: a library-level stop condition, not just a
+    // caller-supplied MAX_CYCLES convention in a wrapper script. Unbounded
+    // by default (maxCycles: null) — opt in via createInstitution({ maxCycles }).
+    if (this._maxCycles !== null) {
+      const cyclesSoFar = this._store.getCycleSnapshots().length;
+      if (cyclesSoFar >= this._maxCycles) {
+        throw new Error(`Execution budget exceeded: maxCycles (${this._maxCycles}) reached.`);
+      }
     }
 
     // Institutional chain precondition: proceedings must exist

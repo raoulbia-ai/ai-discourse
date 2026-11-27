@@ -29,7 +29,9 @@
           "enum": ["hard_block", "soft_warning", "audit_only"],
           "description": "How strictly the rule is enforced"
         },
-        "message": { "type": "string", "description": "Message shown when rule is triggered" }
+        "message": { "type": "string", "description": "Message shown when rule is triggered" },
+        "max_count": { "type": ["integer", "null"], "minimum": 1, "description": "rate_discipline only: max submissions allowed within window_minutes" },
+        "window_minutes": { "type": ["integer", "null"], "minimum": 1, "description": "rate_discipline only: rolling window in minutes for max_count" }
       }
     },
     "version":    { "type": "integer", "minimum": 1 },

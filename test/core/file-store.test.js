@@ -171,6 +171,19 @@ describe('FileStore', () => {
     });
   });
 
+  describe('Governance Denials', () => {
+    it('appends and reads denials with filters', () => {
+      store.appendGovernanceDenial({ id: 'deny_1', kind: 'intervention_validity', agent_id: 'a1', proceeding_id: 'p1' });
+      store.appendGovernanceDenial({ id: 'deny_2', kind: 'rate_discipline', agent_id: 'a2', proceeding_id: 'p1' });
+
+      assert.equal(store.readGovernanceDenials().length, 2);
+      assert.equal(store.readGovernanceDenials({ agent_id: 'a1' }).length, 1);
+      assert.equal(store.readGovernanceDenials({ kind: 'rate_discipline' }).length, 1);
+      assert.equal(store.readGovernanceDenials({ proceeding_id: 'p1' }).length, 2);
+      assert.equal(store.readGovernanceDenials({ agent_id: 'nobody' }).length, 0);
+    });
+  });
+
   describe('Agenda', () => {
     it('saves and retrieves agenda', () => {
       store.saveAgenda({ agent_a: [{ proceeding_id: 'p1' }] });

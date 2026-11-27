@@ -32,6 +32,16 @@ function interventionsRoutes(inst) {
       if (!check.allowed) {
         return res.status(403).json({ error: 'Governance violation', violations: check.violations });
       }
+      // Check the submitting agent's declared role rights, if any
+      const roleCheck = inst.governance.checkAgentRights(req.body);
+      if (!roleCheck.allowed) {
+        return res.status(403).json({ error: 'Governance violation', violations: roleCheck.violations });
+      }
+      // Check rate_discipline (anti-flooding)
+      const rateCheck = inst.governance.checkRateDiscipline(req.body);
+      if (!rateCheck.allowed) {
+        return res.status(403).json({ error: 'Governance violation', violations: rateCheck.violations });
+      }
       const intervention = inst.interventions.submit(req.body);
       res.status(201).json(intervention);
     } catch (e) {

@@ -277,6 +277,21 @@ class FileStore {
     fs.renameSync(tmp, filepath);
   }
 
+  // --- Governance Denials (append-only audit log) ---
+
+  appendGovernanceDenial(record) {
+    this._appendJSONL('governance-denials.jsonl', record);
+    return record;
+  }
+
+  readGovernanceDenials(filters = {}) {
+    let denials = this._readJSONL('governance-denials.jsonl');
+    if (filters.agent_id) denials = denials.filter(d => d.agent_id === filters.agent_id);
+    if (filters.proceeding_id) denials = denials.filter(d => d.proceeding_id === filters.proceeding_id);
+    if (filters.kind) denials = denials.filter(d => d.kind === filters.kind);
+    return denials;
+  }
+
   // --- Agenda ---
 
   getAgenda() {

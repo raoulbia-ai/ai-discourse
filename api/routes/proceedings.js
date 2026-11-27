@@ -43,6 +43,12 @@ function proceedingsRoutes(inst) {
   // Transition state
   router.post('/:id/transition', (req, res) => {
     try {
+      if (req.body.status === 'settled') {
+        const check = inst.governance.checkSettlement(req.params.id);
+        if (!check.allowed) {
+          return res.status(403).json({ error: 'Governance violation', violations: check.violations });
+        }
+      }
       const proc = inst.proceedings.transition(req.params.id, req.body.status);
       res.json(proc);
     } catch (e) {
@@ -63,10 +69,41 @@ function proceedingsRoutes(inst) {
   // Update attention
   router.post('/:id/attention', (req, res) => {
     try {
+      const current = inst.proceedings.get(req.params.id).attention || {};
+      const check = inst.governance.checkAttentionChange(req.params.id, req.body, current);
+      if (!check.allowed) {
+        return res.status(403).json({ error: 'Governance violation', violations: check.violations });
+      }
       const proc = inst.proceedings.updateAttention(req.params.id, req.body);
       res.json(proc);
     } catch (e) {
       res.status(400).json({ error: e.message });
+    }
+  });
+
+  // Close proceeding (settlement_policy-gated; writes a closure_record)
+  router.post('/:id/close', (req, res) => {
+    try {
+      const check = inst.governance.checkSettlement(req.params.id);
+      if (!check.allowed) {
+        return res.status(403).json({ error: 'Governance violation', violations: check.violations });
+      }
+      const record = inst.closure.close({ ...req.body, proceeding_id: req.params.id });
+      const proc = inst.proceedings.transition(req.params.id, req.body.target_status || 'settled');
+      res.json({ proceeding: proc, closure: record });
+    } catch (e) {
+      res.status(400).json({ error: e.message });
+    }
+  });
+
+  // Get closure record for a proceeding
+  router.get('/:id/closure', (req, res) => {
+    try {
+      const record = inst.closure.get(req.params.id);
+      if (!record) return res.status(404).json({ error: 'Proceeding has no closure record' });
+      res.json(record);
+    } catch (e) {
+      res.status(500).json({ error: e.message });
     }
   });
 

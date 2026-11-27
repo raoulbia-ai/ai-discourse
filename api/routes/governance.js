@@ -66,6 +66,19 @@ function governanceRoutes(inst) {
     }
   });
 
+  // Governance denials — audit trail of blocked actions
+  router.get('/denials', (req, res) => {
+    try {
+      const filters = {};
+      if (req.query.agent_id) filters.agent_id = req.query.agent_id;
+      if (req.query.proceeding_id) filters.proceeding_id = req.query.proceeding_id;
+      if (req.query.kind) filters.kind = req.query.kind;
+      res.json(inst.governance.listDenials(filters));
+    } catch (e) {
+      res.status(500).json({ error: e.message });
+    }
+  });
+
   return router;
 }
 

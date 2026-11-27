@@ -15,6 +15,7 @@ const { DiscourseHealth } = require('./discourse-health');
 
 class GovernanceEngine {
   constructor(store) {
+    this.store = store;
     this.rules = new GovernanceRules(store);
     this.actions = new StewardshipActions(store);
     this.health = new DiscourseHealth(store);
@@ -26,6 +27,19 @@ class GovernanceEngine {
   rulesFor(interventionType) { return this.rules.rulesFor(interventionType); }
   checkIntervention(intervention) { return this.rules.checkIntervention(intervention); }
   checkMemoryLink(link) { return this.rules.checkMemoryLink(link); }
+  checkAgentRights(intervention) { return this.rules.checkAgentRights(intervention); }
+  checkRateDiscipline(intervention) { return this.rules.checkRateDiscipline(intervention); }
+  checkObligation(obligation) { return this.rules.checkObligation(obligation); }
+  checkAttentionChange(proceedingId, attention, currentAttention) {
+    return this.rules.checkAttentionChange(proceedingId, attention, currentAttention);
+  }
+  checkSettlement(proceedingId) { return this.rules.checkSettlement(proceedingId); }
+  checkSynthesisDissent(proceedingId, data, previousSynthesis) {
+    return this.rules.checkSynthesisDissent(proceedingId, data, previousSynthesis);
+  }
+
+  // --- Denials (audit trail of blocked actions) ---
+  listDenials(filters) { return this.store.readGovernanceDenials(filters); }
 
   // --- Stewardship Actions (delegated) ---
   postAction(data) { return this.actions.postAction(data); }

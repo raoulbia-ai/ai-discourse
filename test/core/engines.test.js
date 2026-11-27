@@ -376,6 +376,27 @@ describe('GovernanceEngine', () => {
     assert.equal(ok.allowed, true);
   });
 
+  it('checks intervention types against the agent\'s declared role rights', () => {
+    inst.agentRoles.register({
+      id: 'geographer',
+      kind: 'analytic',
+      capabilities: ['interpret_geospatial_events'],
+      intervention_rights: ['interpret', 'introduce_evidence'],
+    });
+
+    const blocked = inst.governance.checkAgentRights({ agent_id: 'geographer', type: 'escalate' });
+    assert.equal(blocked.allowed, false);
+    assert.match(blocked.violations[0].message, /not permitted to submit "escalate"/);
+
+    const ok = inst.governance.checkAgentRights({ agent_id: 'geographer', type: 'interpret' });
+    assert.equal(ok.allowed, true);
+  });
+
+  it('is permissive for agents with no declared role', () => {
+    const result = inst.governance.checkAgentRights({ agent_id: 'unregistered-agent', type: 'escalate' });
+    assert.equal(result.allowed, true);
+  });
+
   it('posts and retrieves stewardship actions', () => {
     const action = inst.governance.postAction({
       agent_id: 'attention-steward',
@@ -400,6 +421,176 @@ describe('GovernanceEngine', () => {
     const health = inst.governance.analyzeHealth();
     assert.ok(health.total_discourse >= 1);
     assert.ok(['healthy', 'weak', 'very_weak'].includes(health.discourse_health));
+  });
+
+  it('checks obligations against obligation_policy rules (requires ttl_hours)', () => {
+    inst.governance.addRule({
+      name: 'Obligations Must Have a Bound',
+      category: 'obligation_policy',
+      description: 'No open-ended investigative work.',
+      enforcement: { mode: 'hard_block', message: 'ttl_hours is required.' },
+    });
+
+    const blocked = inst.governance.checkObligation({ description: 'Investigate X' });
+    assert.equal(blocked.allowed, false);
+
+    const ok = inst.governance.checkObligation({ description: 'Investigate X', ttl_hours: 6 });
+    assert.equal(ok.allowed, true);
+  });
+
+  it('is permissive for obligations when no obligation_policy rule exists', () => {
+    const result = inst.governance.checkObligation({ description: 'Investigate X' });
+    assert.equal(result.allowed, true);
+  });
+
+  it('checks attention changes against an active cool stewardship action', () => {
+    const proc = inst.proceedings.open({ title: 'Cooling Test', opened_by: 'system' });
+    inst.governance.addRule({
+      name: 'Attention Changes Respect Stewardship',
+      category: 'attention_policy',
+      description: 'Cooling actions block priority increases.',
+      enforcement: { mode: 'hard_block', message: 'Proceeding is cooling.' },
+    });
+    inst.governance.postAction({
+      agent_id: 'steward', action: 'cool', proceeding_id: proc.id, reason: 'Too hot.',
+    });
+
+    const blocked = inst.governance.checkAttentionChange(proc.id, { priority: 0.9 }, { priority: 0.2 });
+    assert.equal(blocked.allowed, false);
+
+    // A decrease is still allowed while cooling
+    const ok = inst.governance.checkAttentionChange(proc.id, { priority: 0.1 }, { priority: 0.2 });
+    assert.equal(ok.allowed, true);
+  });
+
+  it('allows attention increases with no active cool action', () => {
+    const proc = inst.proceedings.open({ title: 'No Cooling', opened_by: 'system' });
+    inst.governance.addRule({
+      name: 'Attention Changes Respect Stewardship',
+      category: 'attention_policy',
+      description: 'Cooling actions block priority increases.',
+      enforcement: { mode: 'hard_block', message: 'Proceeding is cooling.' },
+    });
+    const result = inst.governance.checkAttentionChange(proc.id, { priority: 0.9 }, { priority: 0.2 });
+    assert.equal(result.allowed, true);
+  });
+
+  it('checks settlement against open obligations', () => {
+    const proc = inst.proceedings.open({ title: 'Settlement Test', opened_by: 'system' });
+    inst.governance.addRule({
+      name: 'No Settlement With Open Work',
+      category: 'settlement_policy',
+      description: 'Must resolve obligations first.',
+      enforcement: { mode: 'hard_block', message: 'Open obligations remain.' },
+    });
+    inst.obligations.create({ proceeding_id: proc.id, assigned_agent_id: 'a1', description: 'Check.' });
+
+    const blocked = inst.governance.checkSettlement(proc.id);
+    assert.equal(blocked.allowed, false);
+    assert.match(blocked.violations[0].message, /1 open obligation/);
+  });
+
+  it('allows settlement once obligations are resolved', () => {
+    const proc = inst.proceedings.open({ title: 'Settlement Test 2', opened_by: 'system' });
+    inst.governance.addRule({
+      name: 'No Settlement With Open Work',
+      category: 'settlement_policy',
+      description: 'Must resolve obligations first.',
+      enforcement: { mode: 'hard_block', message: 'Open obligations remain.' },
+    });
+    const obl = inst.obligations.create({ proceeding_id: proc.id, assigned_agent_id: 'a1', description: 'Check.' });
+    inst.obligations.resolve(obl.id, 'answered');
+
+    const result = inst.governance.checkSettlement(proc.id);
+    assert.equal(result.allowed, true);
+  });
+
+  it('checks synthesis updates against dissent_protection', () => {
+    const proc = inst.proceedings.open({ title: 'Dissent Test', opened_by: 'system' });
+    inst.governance.addRule({
+      name: 'Preserve Dissent',
+      category: 'dissent_protection',
+      description: 'Minority views must not be silently dropped.',
+      enforcement: { mode: 'hard_block', message: 'Dissent would be dropped.' },
+    });
+    const previous = {
+      preserved_dissent: [{ label: 'minority', summary: 'Alternative hypothesis.' }],
+    };
+
+    const blocked = inst.governance.checkSynthesisDissent(proc.id, { preserved_dissent: [] }, previous);
+    assert.equal(blocked.allowed, false);
+
+    const ok = inst.governance.checkSynthesisDissent(proc.id, { override_dissent_removal: true, preserved_dissent: [] }, previous);
+    assert.equal(ok.allowed, true);
+
+    const carriedForward = inst.governance.checkSynthesisDissent(
+      proc.id, { preserved_dissent: [{ label: 'minority', summary: 'Alternative hypothesis.' }] }, previous
+    );
+    assert.equal(carriedForward.allowed, true);
+  });
+
+  it('dissent protection also triggers from an active preserve_dissent stewardship action (no rule needed)', () => {
+    const proc = inst.proceedings.open({ title: 'Dissent Stewardship Test', opened_by: 'system' });
+    inst.governance.postAction({
+      agent_id: 'steward', action: 'preserve_dissent', proceeding_id: proc.id, reason: 'Minority view matters.',
+    });
+    const previous = { preserved_dissent: [{ label: 'minority', summary: 'Alt view.' }] };
+
+    const blocked = inst.governance.checkSynthesisDissent(proc.id, { preserved_dissent: [] }, previous);
+    assert.equal(blocked.allowed, false);
+  });
+
+  it('checks rate_discipline — blocks an agent exceeding max submissions in a window', () => {
+    const proc = inst.proceedings.open({ title: 'Rate Test', opened_by: 'system' });
+    inst.governance.addRule({
+      name: 'No Flooding',
+      category: 'rate_discipline',
+      description: 'One voice should not dominate discourse.',
+      enforcement: { mode: 'hard_block', message: 'Rate limit exceeded.', max_count: 2, window_minutes: 60 },
+    });
+
+    inst.interventions.submit({
+      proceeding_id: proc.id, type: 'introduce_evidence', agent_id: 'flooder',
+      summary: 's1', content: 'c1', grounds: { evidence_refs: ['r1'] },
+    });
+    inst.interventions.submit({
+      proceeding_id: proc.id, type: 'introduce_evidence', agent_id: 'flooder',
+      summary: 's2', content: 'c2', grounds: { evidence_refs: ['r2'] },
+    });
+
+    const blocked = inst.governance.checkRateDiscipline({
+      proceeding_id: proc.id, agent_id: 'flooder', type: 'introduce_evidence',
+    });
+    assert.equal(blocked.allowed, false);
+    assert.match(blocked.violations[0].message, /submitted 2 interventions/);
+
+    // A different agent is unaffected
+    const otherAgent = inst.governance.checkRateDiscipline({
+      proceeding_id: proc.id, agent_id: 'someone-else', type: 'introduce_evidence',
+    });
+    assert.equal(otherAgent.allowed, true);
+  });
+
+  it('records a denial for every blocked check and exposes it via listDenials', () => {
+    inst.governance.addRule({
+      name: 'Escalation Requires Grounds',
+      category: 'intervention_validity',
+      description: 'Must cite evidence.',
+      applies_to: ['escalate'],
+      enforcement: { mode: 'hard_block', message: 'Need grounds.' },
+    });
+    inst.governance.checkIntervention({ agent_id: 'a1', proceeding_id: 'p1', type: 'escalate', grounds: null });
+
+    const denials = inst.governance.listDenials();
+    assert.equal(denials.length, 1);
+    assert.equal(denials[0].kind, 'intervention_validity');
+    assert.equal(denials[0].agent_id, 'a1');
+    assert.equal(denials[0].proceeding_id, 'p1');
+
+    const filtered = inst.governance.listDenials({ agent_id: 'a1' });
+    assert.equal(filtered.length, 1);
+    const none = inst.governance.listDenials({ agent_id: 'nobody' });
+    assert.equal(none.length, 0);
   });
 });
 
@@ -441,6 +632,103 @@ describe('MemoryEngine', () => {
       relation: 'contradicts', summary: 'test2',
     });
     assert.equal(inst.memory.byRelation('historical_analog').length, 1);
+  });
+});
+
+// ─── Agent Role Engine ───
+
+describe('AgentRoleEngine', () => {
+  it('registers and retrieves a role', () => {
+    const role = inst.agentRoles.register({
+      id: 'geographer',
+      kind: 'analytic',
+      capabilities: ['interpret_geospatial_events'],
+      intervention_rights: ['interpret', 'challenge'],
+    });
+    assert.equal(role.id, 'geographer');
+
+    const fetched = inst.agentRoles.get('geographer');
+    assert.equal(fetched.kind, 'analytic');
+  });
+
+  it('returns null for an agent with no declared role', () => {
+    assert.equal(inst.agentRoles.get('nobody'), null);
+  });
+
+  it('rejects an invalid kind', () => {
+    assert.throws(
+      () => inst.agentRoles.register({
+        id: 'bad', kind: 'chatbot', intervention_rights: [],
+      }),
+      /Invalid agent_role record/
+    );
+  });
+
+  it('lists all registered roles', () => {
+    inst.agentRoles.register({ id: 'a', kind: 'analytic', intervention_rights: ['interpret'] });
+    inst.agentRoles.register({ id: 'b', kind: 'stewardship', intervention_rights: ['escalate'] });
+    assert.equal(inst.agentRoles.list().length, 2);
+  });
+
+  it('replaces an existing role on re-registration', () => {
+    inst.agentRoles.register({ id: 'a', kind: 'analytic', intervention_rights: ['interpret'] });
+    inst.agentRoles.register({ id: 'a', kind: 'analytic', intervention_rights: ['interpret', 'challenge'] });
+    assert.equal(inst.agentRoles.list().length, 1);
+    assert.deepEqual(inst.agentRoles.get('a').intervention_rights, ['interpret', 'challenge']);
+  });
+
+  it('updates reputation metrics on an existing role, merging with prior values', () => {
+    inst.agentRoles.register({ id: 'a', kind: 'analytic', intervention_rights: ['interpret'] });
+    inst.agentRoles.updateReputation('a', { reliability_score: 0.8 });
+    inst.agentRoles.updateReputation('a', { confirmed_contribution_rate: 0.6 });
+
+    const role = inst.agentRoles.get('a');
+    assert.equal(role.reputation.reliability_score, 0.8);
+    assert.equal(role.reputation.confirmed_contribution_rate, 0.6);
+  });
+
+  it('throws when updating reputation for an agent with no registered role', () => {
+    assert.throws(
+      () => inst.agentRoles.updateReputation('nobody', { reliability_score: 0.5 }),
+      /not found/
+    );
+  });
+});
+
+// ─── Closure Engine ───
+
+describe('ClosureEngine', () => {
+  it('creates and retrieves a closure record', () => {
+    const proc = inst.proceedings.open({ title: 'Closure Test', opened_by: 'system' });
+    const syn = inst.synthesis.update({
+      proceeding_id: proc.id, updated_by: 'chronicler', primary_reading: 'Settled.',
+    });
+
+    const record = inst.closure.close({
+      proceeding_id: proc.id,
+      closure_type: 'full_settlement',
+      closed_by: 'chronicler',
+      final_synthesis_id: syn.id,
+      rationale: 'Sufficiently examined.',
+    });
+    assert.ok(record.id.startsWith('close_'));
+
+    const fetched = inst.closure.get(proc.id);
+    assert.equal(fetched.id, record.id);
+  });
+
+  it('returns null for a proceeding with no closure record', () => {
+    assert.equal(inst.closure.get('nonexistent'), null);
+  });
+
+  it('rejects an invalid closure_type', () => {
+    assert.throws(
+      () => inst.closure.close({
+        proceeding_id: 'p1', closure_type: 'abandoned', closed_by: 'a',
+        final_synthesis_id: 'syn_1', rationale: 'r',
+      }),
+      /Invalid closure_record record/
+    );
   });
 });
 
@@ -513,6 +801,8 @@ describe('createInstitution', () => {
     assert.ok(inst.governance);
     assert.ok(inst.memory);
     assert.ok(inst.agenda);
+    assert.ok(inst.agentRoles);
+    assert.ok(inst.closure);
   });
 
   it('engines share state via store', () => {

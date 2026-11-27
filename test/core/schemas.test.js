@@ -89,6 +89,11 @@ describe('Schema validation', () => {
       assert.equal(result.valid, false);
       assert.ok(result.errors.some(e => e.includes('proceeding_id')));
     });
+
+    it('accepts optional model/prompt_version provenance fields', () => {
+      const result = validate('intervention', { ...valid, model: 'gpt-x', prompt_version: 'v2' });
+      assert.equal(result.valid, true);
+    });
   });
 
   describe('Obligation', () => {
@@ -196,6 +201,22 @@ describe('Schema validation', () => {
 
     it('accepts valid governance rule', () => {
       assert.equal(validate('governance_rule', valid).valid, true);
+    });
+
+    it('accepts rate_discipline category with max_count/window_minutes', () => {
+      const result = validate('governance_rule', {
+        ...valid,
+        category: 'rate_discipline',
+        enforcement: { mode: 'hard_block', message: 'Too many.', max_count: 3, window_minutes: 30 },
+      });
+      assert.equal(result.valid, true);
+    });
+
+    it('accepts all newly declared categories', () => {
+      for (const category of ['memory_validity', 'obligation_policy', 'attention_policy', 'settlement_policy', 'dissent_protection']) {
+        const result = validate('governance_rule', { ...valid, category });
+        assert.equal(result.valid, true, `expected ${category} to be valid`);
+      }
     });
   });
 

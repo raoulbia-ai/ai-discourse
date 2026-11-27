@@ -2,7 +2,35 @@
 
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { buildPrompt, parseResponse, wrapUntrusted } = require('../../adapters/openai-compatible');
+const http = require('http');
+const { EventEmitter } = require('events');
+const { buildPrompt, parseResponse, wrapUntrusted, createLLMAgent } = require('../../adapters/openai-compatible');
+
+/**
+ * Monkey-patch http.request to return a canned OpenAI-style chat completion
+ * response, so createLLMAgent().evaluate() can be exercised end to end
+ * without a real network call. Restores the original in `finally`.
+ */
+function withMockedLLMResponse(content, fn) {
+  const original = http.request;
+  http.request = (opts, callback) => {
+    const res = new EventEmitter();
+    res.statusCode = 200;
+    const req = new EventEmitter();
+    req.write = () => {};
+    req.end = () => {
+      process.nextTick(() => {
+        callback(res);
+        res.emit('data', JSON.stringify({ choices: [{ message: { content } }] }));
+        res.emit('end');
+      });
+    };
+    req.setTimeout = () => {};
+    req.destroy = () => {};
+    return req;
+  };
+  return fn().finally(() => { http.request = original; });
+}
 
 describe('wrapUntrusted', () => {
   it('wraps text in submitted_content delimiters', () => {
@@ -167,5 +195,44 @@ describe('parseResponse', () => {
     }] });
     const result = parseResponse('agent', baseContext, `Sure, here's my answer:\n${payload}\nHope that helps!`);
     assert.equal(result.interventions.length, 1);
+  });
+});
+
+describe('createLLMAgent', () => {
+  const context = { proceedings: [{ id: 'proc_1', title: 'Test', status: 'opened' }] };
+
+  it('stamps model and prompt_version onto every returned intervention', async () => {
+    await withMockedLLMResponse(
+      JSON.stringify({
+        interventions: [{ proceeding_id: 'proc_1', type: 'interpret', summary: 's', content: 'c' }],
+        obligations: [],
+      }),
+      async () => {
+        const agent = createLLMAgent({
+          id: 'analyst',
+          baseUrl: 'http://127.0.0.1:9999',
+          model: 'test-model-v1',
+          promptVersion: 'v3',
+        });
+        const result = await agent.evaluate(context);
+        assert.equal(result.interventions.length, 1);
+        assert.equal(result.interventions[0].model, 'test-model-v1');
+        assert.equal(result.interventions[0].prompt_version, 'v3');
+      }
+    );
+  });
+
+  it('defaults prompt_version to null when not configured', async () => {
+    await withMockedLLMResponse(
+      JSON.stringify({
+        interventions: [{ proceeding_id: 'proc_1', type: 'interpret', summary: 's', content: 'c' }],
+        obligations: [],
+      }),
+      async () => {
+        const agent = createLLMAgent({ id: 'analyst', baseUrl: 'http://127.0.0.1:9999', model: 'test-model-v1' });
+        const result = await agent.evaluate(context);
+        assert.equal(result.interventions[0].prompt_version, null);
+      }
+    );
   });
 });
