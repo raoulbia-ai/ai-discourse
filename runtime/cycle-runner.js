@@ -105,18 +105,20 @@ class CycleRunner {
         })
       );
 
-      for (const r of batchResults) {
+      batchResults.forEach((r, idx) => {
         if (r.status === 'fulfilled') {
           results.push(r.value);
-        } else {
-          results.push({
-            agentId: 'unknown',
-            result: 'error',
-            error: r.reason?.message || String(r.reason),
-            skipped: false,
-          });
+          return;
         }
-      }
+        // Preserve the real agent ID on a rejected promise instead of
+        // reporting 'unknown' — Promise.allSettled() drops the input on
+        // rejection, so correlate back to `batch` by index. See CHANGELOG
+        // "A crashed agent is reported as unknown" / issue #3 change 2.
+        const agentId = batch[idx];
+        const error = r.reason?.message || String(r.reason);
+        if (onAgentComplete) onAgentComplete(agentId, wave.name, 'failed');
+        results.push({ agentId, result: 'failed', error, skipped: false });
+      });
     }
 
     // Add skipped agents

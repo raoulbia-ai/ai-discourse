@@ -92,7 +92,7 @@ class InterventionEngine {
       confidence: data.confidence !== undefined ? data.confidence : null,
       model: data.model || null,
       prompt_version: data.prompt_version || null,
-      grounds_verified: this._computeGroundsVerified(data.grounds),
+      grounds_verified: this._computeGroundsVerified(data.grounds, data.proceeding_id),
       legitimacy: {
         grounded: GROUNDED_TYPES.includes(data.type) ? true : null,
         corroboration_state: 'unverified',
@@ -111,16 +111,26 @@ class InterventionEngine {
 
   /**
    * Check whether grounds cite real, resolvable sources (ingested signals,
-   * stored precedent links, registered sources) — independent of whether
-   * grounds_validity enforcement is on. This is an informational flag
-   * (see AGENTS.md change #3, "mark unverified claims"), not a rejection:
-   * other agents can see which claims are unsupported even when the hard
-   * block is off. Returns:
+   * stored precedent links, registered sources, or — for evidence_refs —
+   * an existing intervention ID in the same proceeding) — independent of
+   * whether grounds_validity enforcement is on. This is an informational
+   * flag (see AGENTS.md change #3, "mark unverified claims"), not a
+   * rejection: other agents can see which claims are unsupported even
+   * when the hard block is off. Agents naturally cite an earlier
+   * intervention's ID in evidence_refs when building on it — that is a
+   * legitimate citation, not an unresolved one; see CHANGELOG "Citing an
+   * intervention ID marks grounds as unverified" / issue #3 change 4.
+   * Returns:
    *   true  — every cited signal_id/precedent_id/evidence_ref resolves
    *   false — at least one cited reference does not resolve
    *   null  — nothing was cited, so there is nothing to verify
+   *
+   * @param {object} grounds
+   * @param {string} [proceedingId] - required to resolve evidence_refs
+   *   against intervention IDs; without it, evidence_refs only resolve
+   *   against registered sources.
    */
-  _computeGroundsVerified(grounds) {
+  _computeGroundsVerified(grounds, proceedingId) {
     if (!grounds) return null;
     const checks = [];
 
@@ -133,8 +143,13 @@ class InterventionEngine {
       checks.push(grounds.precedent_ids.every(id => existing.has(id)));
     }
     if (grounds.evidence_refs?.length) {
-      const existing = new Set(this.store.getSources().map(s => s.id));
-      checks.push(grounds.evidence_refs.every(ref => existing.has(ref)));
+      const sources = new Set(this.store.getSources().map(s => s.id));
+      const interventionIds = new Set(
+        proceedingId
+          ? this.store.readInterventions({ proceeding_id: proceedingId }).map(i => i.id)
+          : []
+      );
+      checks.push(grounds.evidence_refs.every(ref => sources.has(ref) || interventionIds.has(ref)));
     }
 
     if (checks.length === 0) return null;

@@ -195,6 +195,24 @@ describe('buildVerifierPrompt', () => {
     assert.ok(prompt.user.includes(wrapUntrusted('a'.repeat(500))));
   });
 
+  // issue #3 change 5 test spec: "a 5,000-character source passes whole
+  // under the default, and with maxSourceChars: 1000 it carries the
+  // marker with the right counts."
+  it('passes a 5,000-character source through whole under the default caps', () => {
+    const sources = [{ id: 's1', title: 'Brief', text: 'a'.repeat(5000) }];
+    const prompt = buildVerifierPrompt('verifier', {}, sources);
+    assert.ok(!prompt.user.includes('TRUNCATED'));
+    assert.ok(prompt.user.includes(wrapUntrusted('a'.repeat(5000))));
+  });
+
+  it('truncates a 5,000-character source with maxSourceChars: 1000 and the right counts', () => {
+    const sources = [{ id: 's1', title: 'Brief', text: 'a'.repeat(5000) }];
+    const prompt = buildVerifierPrompt('verifier', {}, sources, undefined, { maxSourceChars: 1000 });
+    assert.ok(prompt.user.includes(wrapUntrusted('a'.repeat(1000))));
+    assert.ok(!prompt.user.includes('a'.repeat(1001)));
+    assert.ok(prompt.user.includes('[TRUNCATED: 4000 of 5000 chars omitted]'));
+  });
+
   it('truncates a source past maxSourceChars and marks it visibly', () => {
     const text = 'a'.repeat(9700);
     const sources = [{ id: 's1', title: 'Long', text }];
@@ -359,6 +377,122 @@ describe('createLLMAgent', () => {
         assert.equal(result.interventions[0].prompt_version, null);
       }
     );
+  });
+
+  it('repair() asks for one corrected intervention, same type, without re-showing other content', async () => {
+    const original = http.request;
+    let sentBody = '';
+    http.request = (opts, callback) => {
+      const res = new EventEmitter();
+      res.statusCode = 200;
+      const req = new EventEmitter();
+      req.write = (chunk) => { sentBody += chunk; };
+      req.end = () => {
+        process.nextTick(() => {
+          callback(res);
+          res.emit('data', JSON.stringify({
+            choices: [{
+              message: {
+                content: JSON.stringify({
+                  interventions: [{
+                    proceeding_id: 'proc_1', type: 'revision', summary: 'fixed', content: 'c',
+                    targets: ['int_valid'], grounds: { evidence_refs: ['r1'] },
+                  }],
+                  obligations: [],
+                }),
+              },
+            }],
+          }));
+          res.emit('end');
+        });
+      };
+      req.setTimeout = () => {};
+      req.destroy = () => {};
+      return req;
+    };
+
+    try {
+      const agent = createLLMAgent({ id: 'analyst', baseUrl: 'http://127.0.0.1:9999', model: 'test-model' });
+      const result = await agent.repair({
+        rejected_intervention: { proceeding_id: 'proc_1', type: 'revision', targets: [] },
+        error: 'Intervention type "revision" requires targets',
+        valid_target_ids: ['int_valid'],
+      });
+      assert.equal(result.interventions.length, 1);
+      assert.equal(result.interventions[0].type, 'revision');
+    } finally {
+      http.request = original;
+    }
+
+    const sentPrompt = JSON.parse(sentBody);
+    const userMessage = sentPrompt.messages.find(m => m.role === 'user').content;
+    // The rejected intervention and the error are present...
+    assert.ok(userMessage.includes('int_valid'));
+    assert.match(userMessage, /Rejection error/);
+    // ...but nothing resembling the full observation context (no "Active
+    // Proceedings"/"Recent Interventions" sections the agent would see in
+    // a normal evaluate() call) is included.
+    assert.ok(!userMessage.includes('## Active Proceedings'));
+    assert.ok(!userMessage.includes('## Recent Interventions'));
+  });
+});
+
+describe('createLLMAgent timeoutMs (real server)', () => {
+  function startDelayedServer(delayMs) {
+    return new Promise((resolve) => {
+      const server = http.createServer((req, res) => {
+        req.on('error', () => {}); // swallow aborts from a client that times out first
+        let body = '';
+        req.on('data', (c) => { body += c; });
+        req.on('end', () => {
+          setTimeout(() => {
+            try {
+              res.writeHead(200, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ choices: [{ message: { content: '{"interventions":[],"obligations":[]}' } }] }));
+            } catch {
+              // client already gave up — nothing to do
+            }
+          }, delayMs);
+        });
+      });
+      server.listen(0, () => resolve(server));
+    });
+  }
+
+  it('fails with a named timeout error when timeoutMs is lower than the server delay', async () => {
+    const server = await startDelayedServer(200);
+    try {
+      const { port } = server.address();
+      const agent = createLLMAgent({
+        id: 'slow-agent',
+        baseUrl: `http://127.0.0.1:${port}`,
+        model: 'test-model',
+        timeoutMs: 100,
+      });
+      await assert.rejects(
+        () => agent.evaluate({ proceedings: [{ id: 'proc_1', title: 'T', status: 'opened' }] }),
+        /timed out after 100ms \(agent "slow-agent"\)/
+      );
+    } finally {
+      server.close();
+    }
+  });
+
+  it('succeeds when timeoutMs comfortably exceeds the server delay', async () => {
+    const server = await startDelayedServer(200);
+    try {
+      const { port } = server.address();
+      const agent = createLLMAgent({
+        id: 'patient-agent',
+        baseUrl: `http://127.0.0.1:${port}`,
+        model: 'test-model',
+        timeoutMs: 500,
+      });
+      const result = await agent.evaluate({ proceedings: [{ id: 'proc_1', title: 'T', status: 'opened' }] });
+      assert.deepEqual(result.interventions, []);
+    } finally {
+      server.close();
+    }
   });
 });
 

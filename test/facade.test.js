@@ -536,17 +536,86 @@ describe('Public Contract', () => {
       assert.deepEqual(institution.getAgentIds(), ['a1', 'a2']);
     });
 
-    // ─── Change #6: one repair attempt for a rejected intervention ───
+    // ─── issue #3 change 2: a crashed agent must not vanish silently ───
 
-    it('repairs a rejected intervention when the agent returns a corrected one', async () => {
+    it('reports a crashing agent as failed in result.agents and result.errors', async () => {
+      institution.openProceeding({ title: 'Crash Test' });
+      institution.registerAgent({
+        id: 'crasher',
+        async evaluate() {
+          throw new Error('simulated LLM failure');
+        },
+      });
+
+      const result = await institution.runCycle();
+      assert.equal(result.agents.crasher, 'failed');
+      assert.equal(result.errors.length, 1);
+      assert.equal(result.errors[0].agent_id, 'crasher');
+      assert.match(result.errors[0].error, /simulated LLM failure/);
+    });
+
+    // ─── Change #6: one repair attempt for a rejected intervention ───
+    // ─── issue #3 change 3: repair is a narrow request, not a full re-run ───
+
+    it('repairs via a dedicated repair() method, preferred over re-running evaluate()', async () => {
       const proc = institution.openProceeding({ title: 'Repair Test' });
-      let calls = 0;
+      let evaluateCalls = 0;
+      let repairCalls = 0;
       institution.registerAgent({
         id: 'flaky',
+        async evaluate() {
+          evaluateCalls++;
+          return {
+            interventions: [{
+              proceeding_id: proc.id, type: 'revision',
+              summary: 'broken', content: 'missing targets', targets: [],
+              grounds: { evidence_refs: ['r1'] },
+            }],
+            obligations: [],
+          };
+        },
+        async repair({ rejected_intervention, error, valid_target_ids }) {
+          repairCalls++;
+          assert.ok(rejected_intervention);
+          assert.match(error, /requires targets/);
+          // No valid targets exist yet in this empty proceeding — switch
+          // the rejected revision for a self-contained, ungrounded-target
+          // type instead so the "same type" rule isn't the thing under test.
+          return {
+            interventions: [{
+              proceeding_id: rejected_intervention.proceeding_id,
+              type: rejected_intervention.type, // same type — required
+              summary: 'fixed',
+              content: 'corrected submission',
+              targets: valid_target_ids, // empty, but that's fine: see below
+              grounds: { evidence_refs: ['r1'] },
+            }],
+            obligations: [],
+          };
+        },
+      });
+
+      const result = await institution.runCycle();
+      assert.equal(evaluateCalls, 1, 'evaluate() should run once; repair() handles the fix');
+      assert.equal(repairCalls, 1);
+      // The corrected revision still has no targets (valid_target_ids was
+      // empty), so it is rejected again downstream — this test only
+      // verifies repair() is called in preference to evaluate(), and that
+      // it receives rejected_intervention/error/valid_target_ids.
+      assert.equal(result.interventions_submitted, 0);
+      assert.equal(result.errors.length, 1);
+    });
+
+    it('falls back to a minimal evaluate() context when the agent has no dedicated repair()', async () => {
+      const proc = institution.openProceeding({ title: 'Repair Fallback Test' });
+      let calls = 0;
+      let repairContextSeen = null;
+      institution.registerAgent({
+        id: 'flaky2',
         async evaluate(context) {
           calls++;
           if (context.repair) {
-            // Second call: fix the missing targets from the rejected revision
+            repairContextSeen = context;
             return {
               interventions: [{
                 proceeding_id: proc.id, type: 'introduce_evidence',
@@ -558,9 +627,8 @@ describe('Public Contract', () => {
           }
           return {
             interventions: [{
-              proceeding_id: proc.id, type: 'revision',
-              summary: 'broken', content: 'missing targets', targets: [],
-              grounds: { evidence_refs: ['r1'] },
+              proceeding_id: proc.id, type: 'introduce_evidence',
+              summary: 'broken', content: 'c', grounds: {},
             }],
             obligations: [],
           };
@@ -569,14 +637,88 @@ describe('Public Contract', () => {
 
       const result = await institution.runCycle();
       assert.equal(calls, 2);
-      assert.equal(result.interventions_submitted, 1);
       assert.equal(result.repaired, 1);
-      assert.deepEqual(result.errors, []);
-      assert.equal(result.agents.flaky, 'acted');
+      // Minimal fallback context: the repair payload and only the one
+      // relevant proceeding — not the full set of signals/recent
+      // interventions an evaluate() call would normally see. See
+      // CHANGELOG "Repair re-runs the agent's whole turn" / issue #3.
+      assert.ok(repairContextSeen.repair);
+      assert.equal(repairContextSeen.recent_interventions, undefined);
+      assert.equal(repairContextSeen.signals, undefined);
+      assert.deepEqual(repairContextSeen.proceedings.map(p => p.id), [proc.id]);
+    });
 
-      const interventions = institution.listInterventions(proc.id);
-      assert.equal(interventions.length, 1);
-      assert.equal(interventions[0].summary, 'fixed');
+    it('rejects a repair that changes the intervention type', async () => {
+      const proc = institution.openProceeding({ title: 'Repair Type Mismatch Test' });
+      institution.registerAgent({
+        id: 'typeswitcher',
+        async evaluate() {
+          return {
+            interventions: [{
+              proceeding_id: proc.id, type: 'interpret',
+              summary: 'broken', content: 'c', grounds: {},
+            }],
+            obligations: [],
+          };
+        },
+        async repair({ rejected_intervention }) {
+          return {
+            interventions: [{
+              proceeding_id: rejected_intervention.proceeding_id,
+              type: 'agreement', // different type than 'interpret'
+              summary: 'switched', content: 'c2', targets: [],
+            }],
+            obligations: [],
+          };
+        },
+      });
+
+      const result = await institution.runCycle();
+      assert.equal(result.interventions_submitted, 0);
+      assert.equal(result.repaired, 0);
+      assert.equal(result.errors.length, 1);
+      assert.match(result.errors[0].error, /changed intervention type/);
+    });
+
+    it('rejects a repair whose content mostly duplicates an existing intervention', async () => {
+      const proc = institution.openProceeding({ title: 'Repair Duplicate Test' });
+      const DUPLICATED_CONTENT = 'The pitot tubes iced over causing unreliable airspeed readings during cruise.';
+      institution.submitIntervention({
+        proceeding_id: proc.id, type: 'interpret', agent_id: 'other',
+        summary: 'other claim', content: DUPLICATED_CONTENT,
+        grounds: { evidence_refs: ['r0'] },
+      });
+
+      institution.registerAgent({
+        id: 'copier',
+        async evaluate() {
+          return {
+            interventions: [{
+              proceeding_id: proc.id, type: 'interpret',
+              summary: 'broken', content: 'c', grounds: {},
+            }],
+            obligations: [],
+          };
+        },
+        async repair({ rejected_intervention }) {
+          return {
+            interventions: [{
+              proceeding_id: rejected_intervention.proceeding_id,
+              type: 'interpret',
+              summary: 'copy',
+              content: DUPLICATED_CONTENT,
+              grounds: { evidence_refs: ['r1'] },
+            }],
+            obligations: [],
+          };
+        },
+      });
+
+      const result = await institution.runCycle();
+      assert.equal(result.interventions_submitted, 0);
+      assert.equal(result.repaired, 0);
+      assert.equal(result.errors.length, 1);
+      assert.match(result.errors[0].error, /mostly duplicates existing intervention/);
     });
 
     it('reports acted_with_errors when repair does not produce a valid replacement', async () => {

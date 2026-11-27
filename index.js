@@ -25,6 +25,33 @@ const { CycleRunner, createCycleConfig } = require('./runtime/cycle-runner');
 const { StateManager } = require('./runtime/state');
 
 /**
+ * Normalize text for near-duplicate comparison: lowercase, collapse
+ * whitespace, trim.
+ */
+function _normalizeText(s) {
+  return String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Jaccard similarity on word sets — cheap, deterministic, no dependency.
+ * Used to catch a repaired intervention that is actually a copy of a
+ * DIFFERENT intervention already on record, not a fix of its own content.
+ * See CHANGELOG "Repair re-runs the agent's whole turn" / issue #3 change 3.
+ */
+function _isNearDuplicateContent(a, b, threshold = 0.85) {
+  const na = _normalizeText(a);
+  const nb = _normalizeText(b);
+  if (!na || !nb) return false;
+  if (na === nb) return true;
+  const wa = new Set(na.split(' '));
+  const wb = new Set(nb.split(' '));
+  const intersectionSize = [...wa].filter(w => wb.has(w)).length;
+  const unionSize = new Set([...wa, ...wb]).size;
+  const similarity = unionSize === 0 ? 0 : intersectionSize / unionSize;
+  return similarity >= threshold;
+}
+
+/**
  * Create a discourse institution.
  *
  * @param {{ store: object, maxParallelAgents?: number }} opts
@@ -75,22 +102,66 @@ class Institution {
 
   /**
    * One repair attempt for an intervention submitIntervention() rejected
-   * this cycle: re-call the agent's evaluate() with the error and the
-   * rejected intervention attached as `context.repair`, then submit
-   * whichever single intervention the agent returns. See
-   * AGENTS.md change #6 ("give rejected interventions one repair attempt").
+   * this cycle. Prefers the agent's dedicated `repair()` method — a
+   * narrow request carrying only the rejected intervention, the error,
+   * and the IDs it may target — over re-running its full `evaluate()`
+   * with the whole observation context. Re-running the full turn let a
+   * repair drift into copying a DIFFERENT agent's intervention instead of
+   * fixing its own; see CHANGELOG "Repair re-runs the agent's whole turn"
+   * / issue #3 change 3. A repair is also rejected outright if it changes
+   * the intervention's type, or if its content mostly duplicates an
+   * intervention already on record for the proceeding.
    *
    * @returns {{ ok: true }|{ ok: false, error: string }}
    */
   async _tryRepair(agent, agentId, context, rejectedIntervention, originalError) {
     try {
-      const repairContext = {
-        ...context,
-        repair: { rejected_intervention: rejectedIntervention, error: originalError.message },
-      };
-      const repairResponse = await agent.evaluate(repairContext);
+      const validTargetIds = this._engines.interventions
+        .forProceeding(rejectedIntervention.proceeding_id)
+        .map(i => i.id);
+
+      let repairResponse;
+      if (typeof agent.repair === 'function') {
+        repairResponse = await agent.repair({
+          rejected_intervention: rejectedIntervention,
+          error: originalError.message,
+          valid_target_ids: validTargetIds,
+        });
+      } else {
+        // Fallback for agents with no dedicated repair(): a minimal
+        // evaluate() context — only the one relevant proceeding and the
+        // repair payload, not the full set of proceedings/signals/recent
+        // interventions the agent would otherwise be re-shown.
+        const proceeding = (context.proceedings || []).find(p => p.id === rejectedIntervention.proceeding_id);
+        repairResponse = await agent.evaluate({
+          proceedings: proceeding ? [proceeding] : [],
+          repair: {
+            rejected_intervention: rejectedIntervention,
+            error: originalError.message,
+            valid_target_ids: validTargetIds,
+          },
+        });
+      }
+
       const candidate = (repairResponse?.interventions || [])[0];
       if (!candidate) return { ok: false, error: originalError.message };
+
+      if (candidate.type !== rejectedIntervention.type) {
+        return {
+          ok: false,
+          error: `repair changed intervention type from "${rejectedIntervention.type}" to "${candidate.type}" — rejected`,
+        };
+      }
+
+      const existing = this._engines.interventions.forProceeding(rejectedIntervention.proceeding_id);
+      const duplicate = existing.find(i => _isNearDuplicateContent(candidate.content, i.content));
+      if (duplicate) {
+        return {
+          ok: false,
+          error: `repair content mostly duplicates existing intervention "${duplicate.id}" (by "${duplicate.agent_id}") — rejected`,
+        };
+      }
+
       this.submitIntervention({ ...candidate, agent_id: agentId });
       return { ok: true };
     } catch (e2) {
@@ -451,8 +522,20 @@ class Institution {
       const rt = new AgentRuntime(agentId, ctx);
       const context = rt.readInstitutionState();
 
-      // Let agent evaluate
-      const response = await agent.evaluate(context);
+      // Let agent evaluate — caught here (not left to propagate into
+      // CycleRunner's Promise.allSettled) so a crash is reported as a
+      // 'failed' outcome in result.agents/result.errors instead of
+      // silently vanishing. See CHANGELOG "A crashed agent is reported as
+      // unknown" / issue #3 change 2.
+      let response;
+      try {
+        response = await agent.evaluate(context);
+      } catch (e) {
+        errors.push({ agent_id: agentId, error: e.message });
+        rt.recordRun('failed');
+        agentResults[agentId] = 'failed';
+        return 'failed';
+      }
 
       let agentHadError = false;
 

@@ -11,6 +11,13 @@ const VALID_TYPES = new Set([
   'propose_settlement', 'reopen', 'agreement', 'revision',
 ]);
 
+// Default LLM request timeout. Overridable per agent via the `timeoutMs`
+// option on createLLMAgent/createVerifierAgent/generateSynthesis — a
+// reasoning model served locally (or one a host like Ollama must swap in)
+// can easily need longer than this. See CHANGELOG "Fixed 120-second LLM
+// timeout" / issue #3.
+const DEFAULT_TIMEOUT_MS = 120000;
+
 /**
  * OpenAI-Compatible LLM Adapter
  *
@@ -32,8 +39,12 @@ const VALID_TYPES = new Set([
  */
 
 /**
- * @param {{ id: string, baseUrl: string, model: string, apiKey?: string, systemPrompt?: string, temperature?: number, maxTokens?: number }} opts
- * @returns {{ id: string, evaluate: Function }}
+ * @param {{ id: string, baseUrl: string, model: string, apiKey?: string, systemPrompt?: string, temperature?: number, maxTokens?: number, timeoutMs?: number }} opts
+ *   timeoutMs: per-request LLM timeout, default 120000 (2 min) — see
+ *   DEFAULT_TIMEOUT_MS. Raise it for reasoning models or hosts (e.g.
+ *   Ollama with OLLAMA_MAX_LOADED_MODELS=1) that may need to swap models
+ *   in before answering.
+ * @returns {{ id: string, evaluate: Function, repair: Function }}
  */
 function createLLMAgent(opts) {
   if (!opts.id) throw new Error('LLM agent requires id');
@@ -49,18 +60,20 @@ function createLLMAgent(opts) {
     promptVersion = null,
     temperature = 0.3,
     maxTokens = 4096,
+    timeoutMs = DEFAULT_TIMEOUT_MS,
   } = opts;
+  const callOpts = { timeoutMs, agentId: id };
 
   return {
     id,
     async evaluate(context) {
       const prompt = buildPrompt(id, context, systemPrompt);
-      const response = await callLLM(baseUrl, model, apiKey, prompt, temperature, maxTokens);
+      const response = await callLLM(baseUrl, model, apiKey, prompt, temperature, maxTokens, callOpts);
       let result = parseResponse(id, context, response);
 
       // Single retry on parse failure (empty result from non-empty response)
       if (result.interventions.length === 0 && response && response.trim().length > 20 && result._diagnostics?.parse_failed) {
-        const retryResponse = await callLLM(baseUrl, model, apiKey, prompt, temperature, maxTokens);
+        const retryResponse = await callLLM(baseUrl, model, apiKey, prompt, temperature, maxTokens, callOpts);
         result = parseResponse(id, context, retryResponse);
         result._diagnostics = result._diagnostics || {};
         result._diagnostics.retried = true;
@@ -70,6 +83,45 @@ function createLLMAgent(opts) {
       // Recorded on the record itself (see intervention.schema.json), not just
       // in an external experiment log — see Stage 5 "treat prompts/model
       // versions as deployable config" in the agentic-ai-engineering-framework.
+      result.interventions = result.interventions.map(int => ({
+        ...int,
+        model,
+        prompt_version: promptVersion,
+      }));
+
+      return result;
+    },
+
+    /**
+     * Repair a single rejected intervention — a narrow request carrying
+     * only the rejected intervention, the rejection error, and the IDs it
+     * may legally target, NOT the agent's full observation context
+     * (proceedings/signals/other agents' interventions). Used in
+     * preference to evaluate() by Institution._tryRepair() whenever an
+     * agent provides it, so a repair can't drift into copying another
+     * agent's intervention — see CHANGELOG "Repair re-runs the agent's
+     * whole turn" / issue #3 change 3.
+     *
+     * @param {{ rejected_intervention: object, error: string, valid_target_ids?: string[] }} payload
+     */
+    async repair({ rejected_intervention, error, valid_target_ids } = {}) {
+      if (!rejected_intervention) throw new Error('repair() requires rejected_intervention');
+
+      const prompt = buildRepairPrompt(id, rejected_intervention, error, valid_target_ids, systemPrompt);
+      const response = await callLLM(baseUrl, model, apiKey, prompt, temperature, maxTokens, callOpts);
+      // A minimal context that only satisfies parseResponse()'s
+      // "proceeding must exist in context" check — the repair target's
+      // own proceeding, nothing else.
+      const fauxContext = { proceedings: [{ id: rejected_intervention.proceeding_id }] };
+      let result = parseResponse(id, fauxContext, response);
+
+      if (result.interventions.length === 0 && response && response.trim().length > 20 && result._diagnostics?.parse_failed) {
+        const retryResponse = await callLLM(baseUrl, model, apiKey, prompt, temperature, maxTokens, callOpts);
+        result = parseResponse(id, fauxContext, retryResponse);
+        result._diagnostics = result._diagnostics || {};
+        result._diagnostics.retried = true;
+      }
+
       result.interventions = result.interventions.map(int => ({
         ...int,
         model,
@@ -279,9 +331,72 @@ Return ONLY valid JSON. No markdown, no explanation outside the JSON.`;
 }
 
 /**
- * Call an OpenAI-compatible chat completions endpoint.
+ * Build a focused repair prompt: just the rejected intervention, the
+ * rejection error, and the IDs it may legally target — deliberately NOT
+ * the agent's full observation context (other proceedings, signals, other
+ * agents' interventions). Showing an agent the whole discourse again when
+ * all it needs to do is fix one rejected submission is what let a repair
+ * drift into copying a different agent's intervention — see CHANGELOG
+ * "Repair re-runs the agent's whole turn" / issue #3 change 3.
+ *
+ * @param {string} agentId
+ * @param {object} rejectedIntervention
+ * @param {string} error
+ * @param {string[]} [validTargetIds]
+ * @param {string} [systemPromptOverride]
  */
-function callLLM(baseUrl, model, apiKey, prompt, temperature, maxTokens) {
+function buildRepairPrompt(agentId, rejectedIntervention, error, validTargetIds, systemPromptOverride) {
+  const system = systemPromptOverride || `You are "${agentId}". One of your interventions was rejected this cycle.
+
+Your ONLY task: return exactly ONE corrected intervention that fixes the specific
+error below. Keep the SAME "type" and the same substantive position/content as
+the rejected intervention — fix only what caused the rejection (for example:
+invalid or missing targets, missing or unresolved grounds, a governance
+violation). Do not introduce a new position.
+
+You have NOT been shown any other agent's interventions in this request — only
+your own rejected one. Do not invent or restate content you were not given.
+
+OUTPUT FORMAT:
+Return a JSON object with this exact structure:
+{
+  "interventions": [
+    {
+      "proceeding_id": "proc_...",
+      "type": "<same type as the rejected intervention>",
+      "summary": "one-line summary",
+      "content": "detailed reasoning",
+      "targets": ["int_..."],
+      "grounds": { "evidence_refs": ["..."] },
+      "confidence": 0.7
+    }
+  ],
+  "obligations": []
+}
+
+Return ONLY valid JSON. No markdown, no explanation outside the JSON.`;
+
+  const parts = [];
+  parts.push('## Your rejected intervention\n');
+  parts.push(wrapUntrusted(JSON.stringify(rejectedIntervention)));
+  parts.push(`\n## Rejection error\n${wrapUntrusted(error || '')}`);
+  if (validTargetIds && validTargetIds.length > 0) {
+    parts.push(`\n## Valid intervention IDs you may reference in "targets"\n${validTargetIds.join(', ')}`);
+  }
+  parts.push('\nReturn ONLY ONE corrected intervention, with the same "type" as the rejected one above.');
+
+  return { system, user: parts.join('\n') };
+}
+
+/**
+ * Call an OpenAI-compatible chat completions endpoint.
+ *
+ * @param {{ timeoutMs?: number, agentId?: string }} [callOpts]
+ *   timeoutMs: request timeout, default DEFAULT_TIMEOUT_MS. agentId: named
+ *   in the timeout error message so a slow agent is identifiable in logs.
+ */
+function callLLM(baseUrl, model, apiKey, prompt, temperature, maxTokens, callOpts = {}) {
+  const { timeoutMs = DEFAULT_TIMEOUT_MS, agentId } = callOpts;
   return new Promise((resolve, reject) => {
     const url = new URL(`${baseUrl}/chat/completions`);
     const isHttps = url.protocol === 'https:';
@@ -327,9 +442,9 @@ function callLLM(baseUrl, model, apiKey, prompt, temperature, maxTokens) {
     });
 
     req.on('error', reject);
-    req.setTimeout(120000, () => {
+    req.setTimeout(timeoutMs, () => {
       req.destroy();
-      reject(new Error('LLM request timed out after 120s'));
+      reject(new Error(`LLM request timed out after ${timeoutMs}ms${agentId ? ` (agent "${agentId}")` : ''}`));
     });
     req.write(body);
     req.end();
@@ -467,15 +582,16 @@ const DEFAULT_MAX_SOURCE_CHARS = 12000;
 const DEFAULT_MAX_TOTAL_SOURCE_CHARS = 40000;
 
 /**
- * @param {{ id: string, baseUrl: string, model: string, apiKey?: string, sources?: {id: string, title: string, text?: string}[], systemPrompt?: string, temperature?: number, maxTokens?: number, maxSourceChars?: number, maxTotalSourceChars?: number }} opts
+ * @param {{ id: string, baseUrl: string, model: string, apiKey?: string, sources?: {id: string, title: string, text?: string}[], systemPrompt?: string, temperature?: number, maxTokens?: number, maxSourceChars?: number, maxTotalSourceChars?: number, timeoutMs?: number }} opts
  *   maxSourceChars: per-source cap, default 12000. maxTotalSourceChars: cap
  *   on the combined text of all sources in one prompt, default 40000 —
  *   whichever limit is hit first truncates that source; both default to
  *   roomy-enough-for-a-typical-brief but overridable for very large or very
  *   many sources. Any truncation is marked visibly in the prompt (never
  *   silent) and the verifier is instructed not to challenge a claim merely
- *   because its support might be in an omitted part.
- * @returns {{ id: string, role: object, evaluate: Function }}
+ *   because its support might be in an omitted part. timeoutMs: per-request
+ *   LLM timeout, default 120000 — see DEFAULT_TIMEOUT_MS.
+ * @returns {{ id: string, role: object, evaluate: Function, repair: Function }}
  */
 function createVerifierAgent(opts) {
   if (!opts.id) throw new Error('Verifier agent requires id');
@@ -494,7 +610,9 @@ function createVerifierAgent(opts) {
     maxTokens = 4096,
     maxSourceChars = DEFAULT_MAX_SOURCE_CHARS,
     maxTotalSourceChars = DEFAULT_MAX_TOTAL_SOURCE_CHARS,
+    timeoutMs = DEFAULT_TIMEOUT_MS,
   } = opts;
+  const callOpts = { timeoutMs, agentId: id };
 
   return {
     id,
@@ -505,12 +623,44 @@ function createVerifierAgent(opts) {
     },
     async evaluate(context) {
       const prompt = buildVerifierPrompt(id, context, sources, systemPrompt, { maxSourceChars, maxTotalSourceChars });
-      const response = await callLLM(baseUrl, model, apiKey, prompt, temperature, maxTokens);
+      const response = await callLLM(baseUrl, model, apiKey, prompt, temperature, maxTokens, callOpts);
       let result = parseResponse(id, context, response);
 
       if (result.interventions.length === 0 && response && response.trim().length > 20 && result._diagnostics?.parse_failed) {
-        const retryResponse = await callLLM(baseUrl, model, apiKey, prompt, temperature, maxTokens);
+        const retryResponse = await callLLM(baseUrl, model, apiKey, prompt, temperature, maxTokens, callOpts);
         result = parseResponse(id, context, retryResponse);
+        result._diagnostics = result._diagnostics || {};
+        result._diagnostics.retried = true;
+      }
+
+      result.interventions = result.interventions.map(int => ({
+        ...int,
+        model,
+        prompt_version: promptVersion,
+      }));
+
+      return result;
+    },
+
+    /**
+     * Repair a single rejected intervention — see createLLMAgent's
+     * repair() doc. Shares buildRepairPrompt(): the task ("fix this one
+     * rejected intervention, same type, nothing else shown") is the same
+     * regardless of role; the verifier's intervention_rights are still
+     * enforced at submit time via checkAgentRights().
+     * @param {{ rejected_intervention: object, error: string, valid_target_ids?: string[] }} payload
+     */
+    async repair({ rejected_intervention, error, valid_target_ids } = {}) {
+      if (!rejected_intervention) throw new Error('repair() requires rejected_intervention');
+
+      const prompt = buildRepairPrompt(id, rejected_intervention, error, valid_target_ids, systemPrompt);
+      const response = await callLLM(baseUrl, model, apiKey, prompt, temperature, maxTokens, callOpts);
+      const fauxContext = { proceedings: [{ id: rejected_intervention.proceeding_id }] };
+      let result = parseResponse(id, fauxContext, response);
+
+      if (result.interventions.length === 0 && response && response.trim().length > 20 && result._diagnostics?.parse_failed) {
+        const retryResponse = await callLLM(baseUrl, model, apiKey, prompt, temperature, maxTokens, callOpts);
+        result = parseResponse(id, fauxContext, retryResponse);
         result._diagnostics = result._diagnostics || {};
         result._diagnostics.retried = true;
       }
@@ -653,7 +803,7 @@ Return ONLY valid JSON. No markdown, no explanation outside the JSON.`;
  * Model") — this function only returns a draft; the caller still calls
  * `institution.updateSynthesis()` themselves.
  *
- * @param {{ baseUrl: string, model: string, apiKey?: string, interventions: object[], temperature?: number, maxTokens?: number }} opts
+ * @param {{ baseUrl: string, model: string, apiKey?: string, interventions: object[], temperature?: number, maxTokens?: number, timeoutMs?: number }} opts
  * @returns {Promise<{ primary_reading: string, supporting_points: string[], uncertainties: string[], preserved_dissent: {label: string, summary: string}[] }>}
  */
 async function generateSynthesis(opts) {
@@ -661,7 +811,7 @@ async function generateSynthesis(opts) {
   if (!opts.model) throw new Error('generateSynthesis requires model');
   if (!Array.isArray(opts.interventions)) throw new Error('generateSynthesis requires interventions array');
 
-  const { baseUrl, model, apiKey, interventions, temperature = 0.2, maxTokens = 2048 } = opts;
+  const { baseUrl, model, apiKey, interventions, temperature = 0.2, maxTokens = 2048, timeoutMs = DEFAULT_TIMEOUT_MS } = opts;
 
   const transcript = interventions.map(i =>
     `[${i.agent_id}] ${i.type}${i.targets?.length ? ` (responds to ${i.targets.join(', ')})` : ''}: ${i.summary}\n${i.content}`
@@ -683,7 +833,7 @@ Return ONLY valid JSON. No markdown, no explanation outside the JSON.`;
 
   const user = `## Transcript (${interventions.length} interventions)\n\n${wrapUntrusted(transcript)}`;
 
-  const response = await callLLM(baseUrl, model, apiKey, { system, user }, temperature, maxTokens);
+  const response = await callLLM(baseUrl, model, apiKey, { system, user }, temperature, maxTokens, { timeoutMs, agentId: 'synthesizer' });
 
   let jsonStr = (response || '').trim();
   const codeBlockMatch = jsonStr.match(/```(?:json)?\s*([\s\S]*?)```/);
@@ -711,9 +861,11 @@ module.exports = {
   createVerifierAgent,
   generateSynthesis,
   buildPrompt,
+  buildRepairPrompt,
   buildVerifierPrompt,
   DEFAULT_MAX_SOURCE_CHARS,
   DEFAULT_MAX_TOTAL_SOURCE_CHARS,
+  DEFAULT_TIMEOUT_MS,
   parseResponse,
   wrapUntrusted,
 };

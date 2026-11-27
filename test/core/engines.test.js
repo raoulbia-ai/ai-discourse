@@ -278,6 +278,28 @@ describe('InterventionEngine', () => {
     });
     assert.equal(int.grounds_verified, true);
   });
+
+  // ─── issue #3 change 4: evidence_refs citing another intervention ───
+
+  it('marks grounds_verified true when evidence_refs cite an existing intervention in the same proceeding', () => {
+    const cited = inst.interventions.submit({
+      proceeding_id: procId, type: 'interpret', agent_id: 'a1',
+      summary: 's', content: 'c', grounds: { evidence_refs: ['anything'] },
+    });
+    const citing = inst.interventions.submit({
+      proceeding_id: procId, type: 'introduce_evidence', agent_id: 'a2',
+      summary: 'builds on a1', content: 'c2', grounds: { evidence_refs: [cited.id] },
+    });
+    assert.equal(citing.grounds_verified, true);
+  });
+
+  it('marks grounds_verified false when evidence_refs cite a nonexistent intervention ID', () => {
+    const int = inst.interventions.submit({
+      proceeding_id: procId, type: 'introduce_evidence', agent_id: 'a1',
+      summary: 's', content: 'c', grounds: { evidence_refs: ['int_does_not_exist_0000'] },
+    });
+    assert.equal(int.grounds_verified, false);
+  });
 });
 
 // ─── Obligation Engine ───

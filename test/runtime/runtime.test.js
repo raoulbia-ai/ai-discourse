@@ -348,7 +348,7 @@ describe('CycleRunner', () => {
     assert.ok(events.includes('agent_complete:a1'));
   });
 
-  it('handles agent executor errors gracefully', async () => {
+  it('handles agent executor errors gracefully, preserving the agent ID', async () => {
     const config = createCycleConfig({ observation: [['a1', 'a2']] });
     const runner = new CycleRunner(inst, store, config);
 
@@ -358,10 +358,13 @@ describe('CycleRunner', () => {
     });
 
     const waveResults = result.phases[0].waves[0].results;
-    // One should be error, one should be ok
-    const errorResult = waveResults.find(r => r.result === 'error');
-    const okResult = waveResults.find(r => r.result === 'ok' || (r.agentId === 'a2'));
-    assert.ok(errorResult || okResult); // At least one completed
+    const failedResult = waveResults.find(r => r.result === 'failed');
+    const okResult = waveResults.find(r => r.result === 'ok');
+
+    assert.ok(failedResult, 'a crashed agent should be reported, not silently dropped');
+    assert.equal(failedResult.agentId, 'a1', 'the real agent ID should be preserved, not "unknown"');
+    assert.equal(failedResult.error, 'Agent failed');
+    assert.equal(okResult.agentId, 'a2');
   });
 
   it('delta-gates reaction waves', async () => {

@@ -124,6 +124,58 @@ approval gates) that existed in schema/storage but were never enforced.
 
 ### Fixed
 
+Follow-up to a second debate run on the #2 changes (see
+[issue #3](https://github.com/raoulbia-ai/ai-discourse/issues/3)): the run
+surfaced four more faults, three of them in how a verifier agent and
+rejected-intervention repair actually behave end to end, not just in
+isolated unit tests.
+
+- **Fixed 120-second LLM timeout.** `callLLM()` hard-coded
+  `req.setTimeout(120000)` with no way for a caller to change it. A
+  reasoning model served locally (or one a host like Ollama must swap in
+  first) can easily need longer, and the request simply failed instead.
+  Added a `timeoutMs` option (default 120000) to `createLLMAgent`,
+  `createVerifierAgent`, and `generateSynthesis`, threaded through to
+  `callLLM()`. The timeout error now names the agent and the limit:
+  `LLM request timed out after <N>ms (agent "<id>")`.
+- **A crashed agent was reported as `unknown` and left out of `result.errors`.**
+  `CycleRunner.executeWave()` recorded a rejected agent promise as
+  `{ agentId: 'unknown', result: 'error' }` — `Promise.allSettled()` drops
+  the original input on rejection, and the code never correlated it back.
+  `Institution.runCycle()` then set no entry in `result.agents` for that
+  agent and added nothing to `result.errors`, so a verifier that crashed
+  (e.g. on a timeout) simply vanished from the cycle with no visible
+  error. Fixed by correlating each `Promise.allSettled()` result back to
+  `batch[idx]`, and by catching `agent.evaluate()` directly inside
+  `Institution.runCycle()`'s executor so a crash is recorded as
+  `result.agents[id] = 'failed'`, pushed to `result.errors`, and written
+  to `agent-runs.jsonl` via `recordRun('failed')` — not left to propagate
+  as a bare rejection.
+- **Repair re-ran the agent's whole turn, and could return a copy of a
+  different agent's intervention.** The repair added in the previous
+  release called the agent's full `evaluate()` again with the whole
+  observation context (every proceeding, signal, and recent
+  intervention — including other agents') plus `context.repair`, then
+  submitted the first intervention returned. Re-showing the whole
+  discourse let a repair return something other than a fix for its own
+  rejected intervention. Replaced with a narrow request: the rejected
+  intervention, the rejection error, and the IDs it may legally target —
+  nothing else. `createLLMAgent`/`createVerifierAgent` now expose a
+  dedicated `repair({ rejected_intervention, error, valid_target_ids })`
+  method with its own focused prompt, used by `Institution._tryRepair()`
+  in preference to `evaluate()`; agents without one fall back to a
+  minimal `evaluate()` context (just the one relevant proceeding and the
+  repair payload). A repair is now also rejected outright if it changes
+  the intervention's `type`, or if its content mostly duplicates an
+  intervention already on record for the proceeding (Jaccard word-set
+  similarity ≥ 0.85) — both count as a failed repair, same as before.
+- **Citing another intervention's ID marked grounds as unverified.**
+  `InterventionEngine._computeGroundsVerified()` resolved `evidence_refs`
+  only against registered sources, so an agent citing an earlier
+  intervention's ID (a natural, legitimate way to build on another
+  agent's claim) got `grounds_verified: false` and was shown to other
+  agents as `[UNVERIFIED GROUNDS]`. `evidence_refs` now also resolve
+  against existing intervention IDs in the same proceeding.
 - **`createVerifierAgent()` silently cut every source to 2000 characters** —
   `buildVerifierPrompt()` hard-coded `.slice(0, 2000)` on `src.text` with no
   indication it had truncated anything, so a verifier checking claims
