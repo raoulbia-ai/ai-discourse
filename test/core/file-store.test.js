@@ -88,6 +88,34 @@ describe('FileStore', () => {
       assert.equal(store.readSignals({ source: 'usgs' }).length, 1);
       assert.equal(store.readSignals({ tag: 'earthquake' }).length, 1);
     });
+
+    it('filters signals by proceeding_id', () => {
+      store.appendSignal({ id: 's1', source: 'test', proceeding_id: 'p1' });
+      store.appendSignal({ id: 's2', source: 'test', proceeding_id: 'p2' });
+      store.appendSignal({ id: 's3', source: 'test' }); // unscoped
+
+      assert.equal(store.readSignals({ proceeding_id: 'p1' }).length, 1);
+      assert.equal(store.readSignals().length, 3);
+    });
+  });
+
+  describe('Sources', () => {
+    it('saves and retrieves sources', () => {
+      store.saveSource({ id: 'facts:exp8', title: 'Experiment 8' });
+      assert.equal(store.getSources().length, 1);
+      assert.equal(store.getSource('facts:exp8').title, 'Experiment 8');
+    });
+
+    it('updates an existing source', () => {
+      store.saveSource({ id: 'facts:exp8', title: 'Experiment 8' });
+      store.saveSource({ id: 'facts:exp8', title: 'Experiment 8 (revised)' });
+      assert.equal(store.getSources().length, 1);
+      assert.equal(store.getSource('facts:exp8').title, 'Experiment 8 (revised)');
+    });
+
+    it('returns null for an unregistered source', () => {
+      assert.equal(store.getSource('nonexistent'), null);
+    });
   });
 
   describe('Synthesis', () => {

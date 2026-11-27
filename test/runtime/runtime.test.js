@@ -156,6 +156,45 @@ describe('AgentRuntime', () => {
     assert.ok(Array.isArray(state.governance_actions));
   });
 
+  // ─── Change #1: ingested signals reach agent context ───
+
+  it('includes unscoped signals in context', () => {
+    inst.proceedings.open({ title: 'Signal Visibility', opened_by: 'system' });
+    store.appendSignal({
+      id: 'sig_1', source: 'test', title: 'Model is closed, API-only', summary: 'Not open-weight.',
+    });
+
+    const rt = new AgentRuntime('geographer', inst, store);
+    const state = rt.readInstitutionState();
+
+    assert.ok(Array.isArray(state.signals));
+    assert.ok(state.signals.some(s => s.id === 'sig_1'));
+  });
+
+  it('includes signals scoped to an active proceeding', () => {
+    const proc = inst.proceedings.open({ title: 'Scoped Signal Test', opened_by: 'system' });
+    store.appendSignal({ id: 'sig_scoped', source: 'test', title: 'T', summary: 'S', proceeding_id: proc.id });
+    store.appendSignal({ id: 'sig_other', source: 'test', title: 'T2', summary: 'S2', proceeding_id: 'proc_unrelated' });
+
+    const rt = new AgentRuntime('geographer', inst, store);
+    const state = rt.readInstitutionState();
+
+    assert.ok(state.signals.some(s => s.id === 'sig_scoped'));
+    assert.ok(!state.signals.some(s => s.id === 'sig_other'));
+  });
+
+  it('caps the number of signals shown to an agent', () => {
+    inst.proceedings.open({ title: 'Many Signals', opened_by: 'system' });
+    for (let i = 0; i < 30; i++) {
+      store.appendSignal({ id: `sig_${i}`, source: 'test', title: 'T', summary: 'S' });
+    }
+
+    const rt = new AgentRuntime('geographer', inst, store);
+    const state = rt.readInstitutionState();
+
+    assert.ok(state.signals.length <= 20);
+  });
+
   it('submits interventions with agent_id auto-set', () => {
     const proc = inst.proceedings.open({ title: 'Submit Test', opened_by: 'system' });
     const rt = new AgentRuntime('geographer', inst, store);

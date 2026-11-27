@@ -59,10 +59,22 @@ class InterventionEngine {
       }
     }
 
-    // Validate response types have targets
+    // Validate response types have targets, and that each target references
+    // a real intervention in this proceeding (not a proceeding ID, not an
+    // unknown ID) — see AGENTS.md change #2: "targets point at real interventions".
     if (RESPONSE_TYPES.includes(data.type)) {
       if (!data.targets || data.targets.length === 0) {
         throw new Error(`Intervention type "${data.type}" requires targets (references to prior interventions)`);
+      }
+      const existingIds = new Set(
+        this.store.readInterventions({ proceeding_id: data.proceeding_id }).map(i => i.id)
+      );
+      const badTargets = data.targets.filter(t => !existingIds.has(t));
+      if (badTargets.length > 0) {
+        throw new Error(
+          `Intervention type "${data.type}" has invalid target(s): ${badTargets.join(', ')} — ` +
+          `not an existing intervention in proceeding "${data.proceeding_id}"`
+        );
       }
     }
 
@@ -80,6 +92,7 @@ class InterventionEngine {
       confidence: data.confidence !== undefined ? data.confidence : null,
       model: data.model || null,
       prompt_version: data.prompt_version || null,
+      grounds_verified: this._computeGroundsVerified(data.grounds),
       legitimacy: {
         grounded: GROUNDED_TYPES.includes(data.type) ? true : null,
         corroboration_state: 'unverified',
@@ -94,6 +107,38 @@ class InterventionEngine {
 
     assertValid('intervention', intervention);
     return this.store.appendIntervention(intervention);
+  }
+
+  /**
+   * Check whether grounds cite real, resolvable sources (ingested signals,
+   * stored precedent links, registered sources) — independent of whether
+   * grounds_validity enforcement is on. This is an informational flag
+   * (see AGENTS.md change #3, "mark unverified claims"), not a rejection:
+   * other agents can see which claims are unsupported even when the hard
+   * block is off. Returns:
+   *   true  — every cited signal_id/precedent_id/evidence_ref resolves
+   *   false — at least one cited reference does not resolve
+   *   null  — nothing was cited, so there is nothing to verify
+   */
+  _computeGroundsVerified(grounds) {
+    if (!grounds) return null;
+    const checks = [];
+
+    if (grounds.signal_ids?.length) {
+      const existing = new Set(this.store.readSignals().map(s => s.id));
+      checks.push(grounds.signal_ids.every(id => existing.has(id)));
+    }
+    if (grounds.precedent_ids?.length) {
+      const existing = new Set(this.store.getAllPrecedentLinks().map(l => l.id));
+      checks.push(grounds.precedent_ids.every(id => existing.has(id)));
+    }
+    if (grounds.evidence_refs?.length) {
+      const existing = new Set(this.store.getSources().map(s => s.id));
+      checks.push(grounds.evidence_refs.every(ref => existing.has(ref)));
+    }
+
+    if (checks.length === 0) return null;
+    return checks.every(Boolean);
   }
 
   /**

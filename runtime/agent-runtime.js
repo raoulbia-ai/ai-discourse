@@ -15,6 +15,10 @@ const { DeltaDetector } = require('./delta');
 const { StateManager } = require('./state');
 const { InstitutionContext } = require('./institution-context');
 
+// Cap on how many signals are shown to an agent per cycle — keeps the
+// prompt bounded even when many signals have been ingested over time.
+const MAX_SIGNALS_IN_CONTEXT = 20;
+
 class AgentRuntime {
   /**
    * @param {string} agentId
@@ -27,11 +31,13 @@ class AgentRuntime {
     // Support both: new InstitutionContext form and legacy (engines, store) form
     if (contextOrEngines instanceof InstitutionContext) {
       this.inst = contextOrEngines;
+      this._store = contextOrEngines._store;
       this.delta = new DeltaDetector(contextOrEngines);
       this.state = new StateManager(contextOrEngines._store);
     } else {
       // Legacy form: (agentId, engines, store)
       this.inst = contextOrEngines;
+      this._store = store;
       this.delta = new DeltaDetector({ _store: store, ...contextOrEngines });
       this.state = new StateManager(store);
     }
@@ -72,6 +78,15 @@ class AgentRuntime {
     const lastOffset = lastState.last_seen_comms_offset || 0;
     const recentInterventions = this.inst.interventions.list({ offset: lastOffset });
 
+    // Ingested signals relevant to this agent: unscoped (proceeding_id: null)
+    // signals plus signals scoped to one of the active proceedings — see
+    // AGENTS.md change #1 ("show ingested signals to agents"). Capped by
+    // count so the prompt stays bounded; most recent signals win.
+    const activeProceedingIds = new Set(allProceedings.map(p => p.id));
+    const relevantSignals = (this._store.readSignals() || [])
+      .filter(s => !s.proceeding_id || activeProceedingIds.has(s.proceeding_id))
+      .slice(-MAX_SIGNALS_IN_CONTEXT);
+
     return {
       proceedings: allProceedings,
       watched_proceedings: watchedProceedings,
@@ -80,6 +95,7 @@ class AgentRuntime {
       governance_actions: governanceActions,
       recent_interventions: recentInterventions,
       agenda: watchlist,
+      signals: relevantSignals,
     };
   }
 

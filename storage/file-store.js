@@ -159,7 +159,32 @@ class FileStore {
     if (filters.tag) {
       signals = signals.filter(s => s.tags && s.tags.includes(filters.tag));
     }
+    if (filters.proceeding_id) {
+      signals = signals.filter(s => s.proceeding_id === filters.proceeding_id);
+    }
     return signals;
+  }
+
+  // --- Sources ---
+
+  getSources() {
+    return this._readJSON('sources.json', { sources: [] }).sources;
+  }
+
+  getSource(id) {
+    return this.getSources().find(s => s.id === id) || null;
+  }
+
+  saveSource(source) {
+    const data = this._readJSON('sources.json', { sources: [] });
+    const idx = data.sources.findIndex(s => s.id === source.id);
+    if (idx === -1) {
+      data.sources.push(source);
+    } else {
+      data.sources[idx] = source;
+    }
+    this._writeJSON('sources.json', data);
+    return source;
   }
 
   // --- Governance Rules ---

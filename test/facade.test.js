@@ -535,6 +535,142 @@ describe('Public Contract', () => {
       institution.registerAgent({ id: 'a2', evaluate: async () => ({ interventions: [], obligations: [] }) });
       assert.deepEqual(institution.getAgentIds(), ['a1', 'a2']);
     });
+
+    // ─── Change #6: one repair attempt for a rejected intervention ───
+
+    it('repairs a rejected intervention when the agent returns a corrected one', async () => {
+      const proc = institution.openProceeding({ title: 'Repair Test' });
+      let calls = 0;
+      institution.registerAgent({
+        id: 'flaky',
+        async evaluate(context) {
+          calls++;
+          if (context.repair) {
+            // Second call: fix the missing targets from the rejected revision
+            return {
+              interventions: [{
+                proceeding_id: proc.id, type: 'introduce_evidence',
+                summary: 'fixed', content: 'corrected submission',
+                grounds: { evidence_refs: ['r1'] },
+              }],
+              obligations: [],
+            };
+          }
+          return {
+            interventions: [{
+              proceeding_id: proc.id, type: 'revision',
+              summary: 'broken', content: 'missing targets', targets: [],
+              grounds: { evidence_refs: ['r1'] },
+            }],
+            obligations: [],
+          };
+        },
+      });
+
+      const result = await institution.runCycle();
+      assert.equal(calls, 2);
+      assert.equal(result.interventions_submitted, 1);
+      assert.equal(result.repaired, 1);
+      assert.deepEqual(result.errors, []);
+      assert.equal(result.agents.flaky, 'acted');
+
+      const interventions = institution.listInterventions(proc.id);
+      assert.equal(interventions.length, 1);
+      assert.equal(interventions[0].summary, 'fixed');
+    });
+
+    it('reports acted_with_errors when repair does not produce a valid replacement', async () => {
+      const proc = institution.openProceeding({ title: 'Unrepairable Test' });
+      institution.registerAgent({
+        id: 'stuck',
+        async evaluate() {
+          // Always returns the same broken revision, repair or not
+          return {
+            interventions: [{
+              proceeding_id: proc.id, type: 'revision',
+              summary: 'broken', content: 'missing targets', targets: [],
+              grounds: { evidence_refs: ['r1'] },
+            }],
+            obligations: [],
+          };
+        },
+      });
+
+      const result = await institution.runCycle();
+      assert.equal(result.interventions_submitted, 0);
+      assert.equal(result.repaired, 0);
+      assert.equal(result.errors.length, 1);
+      assert.equal(result.agents.stuck, 'acted_with_errors');
+    });
+
+    it('does not attempt repair when repairRejected: false', async () => {
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'discourse-norepair-'));
+      const noRepairInstitution = createInstitution({ store: createStore(tmpDir), repairRejected: false });
+      const proc = noRepairInstitution.openProceeding({ title: 'No Repair Test' });
+      let calls = 0;
+      noRepairInstitution.registerAgent({
+        id: 'flaky',
+        async evaluate() {
+          calls++;
+          return {
+            interventions: [{
+              proceeding_id: proc.id, type: 'revision',
+              summary: 'broken', content: 'missing targets', targets: [],
+              grounds: { evidence_refs: ['r1'] },
+            }],
+            obligations: [],
+          };
+        },
+      });
+
+      const result = await noRepairInstitution.runCycle();
+      assert.equal(calls, 1); // evaluate() called only once — no repair retry
+      assert.equal(result.repaired, 0);
+      assert.equal(result.errors.length, 1);
+    });
+  });
+
+  describe('sources (grounds that resolve)', () => {
+    it('registers and retrieves a source', () => {
+      const src = institution.registerSource({ title: 'Experiment 8 Fact Sheet', text: 'Run time: 5-14h.' });
+      assert.ok(src.id);
+      assert.equal(institution.getSource(src.id).title, 'Experiment 8 Fact Sheet');
+    });
+
+    it('returns null for an unregistered source', () => {
+      assert.equal(institution.getSource('nonexistent'), null);
+    });
+
+    it('listSources lists everything registered', () => {
+      institution.registerSource({ id: 's1', title: 'A' });
+      institution.registerSource({ id: 's2', title: 'B' });
+      assert.equal(institution.listSources().length, 2);
+    });
+
+    it('submitIntervention rejects an unresolved evidence_ref once grounds_validity is hard_block', () => {
+      const proc = institution.openProceeding({ title: 'Grounds Resolve Test' });
+      institution.addRule({
+        name: 'Grounds Must Resolve',
+        category: 'grounds_validity',
+        description: 'Cited sources must be registered.',
+        enforcement: { mode: 'hard_block', message: 'Unresolved grounds.' },
+      });
+
+      assert.throws(
+        () => institution.submitIntervention({
+          proceeding_id: proc.id, type: 'introduce_evidence', agent_id: 'a1',
+          summary: 's', content: 'c', grounds: { evidence_refs: ['facts:Nonexistent'] },
+        }),
+        /Unresolved grounds/
+      );
+
+      institution.registerSource({ id: 'facts:exp8', title: 'Experiment 8' });
+      const ok = institution.submitIntervention({
+        proceeding_id: proc.id, type: 'introduce_evidence', agent_id: 'a1',
+        summary: 's', content: 'c', grounds: { evidence_refs: ['facts:exp8'] },
+      });
+      assert.equal(ok.type, 'introduce_evidence');
+    });
   });
 
   describe('agent roles ("agent cards")', () => {

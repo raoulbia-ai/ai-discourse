@@ -11,6 +11,7 @@
     "source":    { "type": "string", "description": "Origin system or feed identifier" },
     "timestamp": { "type": "string", "format": "date-time", "description": "When the signal was observed or reported" },
     "ingested_at": { "type": "string", "format": "date-time", "description": "When the signal entered the institution" },
+    "proceeding_id": { "type": ["string", "null"], "description": "Optional — scope this signal to a single proceeding. Unscoped (null) signals are visible to agents in any proceeding." },
     "title":     { "type": "string", "description": "Human-readable signal title" },
     "summary":   { "type": "string", "description": "Brief description of the observation" },
     "payload":   { "type": "object", "description": "Source-specific structured data", "default": {} },

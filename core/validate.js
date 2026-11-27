@@ -16,6 +16,7 @@ const SCHEMA_MAP = {
   precedent_link:  'memory/precedent-link.schema.json',
   governance_rule: 'governance/governance-rule.schema.json',
   cycle_snapshot:  'cycles/cycle-snapshot.schema.json',
+  source:          'sources/source.schema.json',
 };
 
 function loadSchema(type) {

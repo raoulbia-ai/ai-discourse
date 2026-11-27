@@ -49,6 +49,13 @@ class Institution {
     this._agents = new Map();
     this._maxParallel = opts.maxParallelAgents || 3;
     this._maxCycles = opts.maxCycles !== undefined ? opts.maxCycles : null;
+    // Give a rejected intervention one repair attempt by re-calling the
+    // submitting agent's evaluate() with the validation/governance error —
+    // see AGENTS.md change #6. Costs one extra agent call per rejection
+    // (a real LLM call for LLM-backed agents); opt out with
+    // createInstitution({ repairRejected: false }) to keep the old
+    // reject-and-drop behaviour.
+    this._repairRejected = opts.repairRejected !== false;
     this._stateManager = new StateManager(opts.store);
   }
 
@@ -63,6 +70,31 @@ class Institution {
     if (!check.allowed) {
       const msgs = check.violations.map(v => v.message).join('; ');
       throw new Error(`Governance violation: ${msgs}`);
+    }
+  }
+
+  /**
+   * One repair attempt for an intervention submitIntervention() rejected
+   * this cycle: re-call the agent's evaluate() with the error and the
+   * rejected intervention attached as `context.repair`, then submit
+   * whichever single intervention the agent returns. See
+   * AGENTS.md change #6 ("give rejected interventions one repair attempt").
+   *
+   * @returns {{ ok: true }|{ ok: false, error: string }}
+   */
+  async _tryRepair(agent, agentId, context, rejectedIntervention, originalError) {
+    try {
+      const repairContext = {
+        ...context,
+        repair: { rejected_intervention: rejectedIntervention, error: originalError.message },
+      };
+      const repairResponse = await agent.evaluate(repairContext);
+      const candidate = (repairResponse?.interventions || [])[0];
+      if (!candidate) return { ok: false, error: originalError.message };
+      this.submitIntervention({ ...candidate, agent_id: agentId });
+      return { ok: true };
+    } catch (e2) {
+      return { ok: false, error: `repair failed: ${e2.message}` };
     }
   }
 
@@ -100,6 +132,7 @@ class Institution {
     this._enforce(this._engines.governance.checkIntervention(opts));
     this._enforce(this._engines.governance.checkAgentRights(opts));
     this._enforce(this._engines.governance.checkRateDiscipline(opts));
+    this._enforce(this._engines.governance.checkGroundsResolve(opts));
     return this._engines.interventions.submit(opts);
   }
 
@@ -148,7 +181,10 @@ class Institution {
 
   /**
    * Ingest a signal into the institution.
-   * @param {{ type: string, source: string, timestamp: string, title: string, summary: string, payload?: object, location?: object, tags?: string[] }} signal
+   * @param {{ type: string, source: string, timestamp: string, title: string, summary: string, payload?: object, location?: object, tags?: string[], proceeding_id?: string }} signal
+   *   `proceeding_id` is optional — scope the signal to one proceeding so
+   *   only agents acting on it see it. Omit it for a signal every agent
+   *   should see (see AgentRuntime.readInstitutionState()).
    */
   ingestSignal(signal) {
     return this._store.appendSignal({
@@ -326,6 +362,32 @@ class Institution {
   }
 
   /**
+   * Register a reference source (document, fact sheet, dataset) that
+   * grounds can cite via `grounds.evidence_refs`. Once registered, a
+   * `grounds_validity` hard_block governance rule can require evidence_refs
+   * to resolve to a registered source — see
+   * GovernanceRules.checkGroundsResolve() (AGENTS.md change #3).
+   * @param {{ id?: string, title: string, text?: string, registered_by?: string }} opts
+   */
+  registerSource(opts) {
+    return this._engines.sources.register(opts);
+  }
+
+  /**
+   * Get a registered source by id, or null if none exists.
+   */
+  getSource(id) {
+    return this._engines.sources.get(id);
+  }
+
+  /**
+   * List all registered sources.
+   */
+  listSources() {
+    return this._engines.sources.list();
+  }
+
+  /**
    * Get registered agent IDs.
    */
   getAgentIds() {
@@ -374,6 +436,7 @@ class Institution {
     const agentResults = {};
     let interventionCount = 0;
     let obligationCount = 0;
+    let repairedCount = 0;
     const errors = [];
 
     const result = await runner.runCycle(async (agentId) => {
@@ -391,6 +454,8 @@ class Institution {
       // Let agent evaluate
       const response = await agent.evaluate(context);
 
+      let agentHadError = false;
+
       // Apply interventions
       if (response.interventions) {
         for (const int of response.interventions) {
@@ -398,7 +463,16 @@ class Institution {
             this.submitIntervention({ ...int, agent_id: agentId });
             interventionCount++;
           } catch (e) {
-            errors.push({ agent_id: agentId, error: e.message });
+            const repair = this._repairRejected
+              ? await this._tryRepair(agent, agentId, context, int, e)
+              : null;
+            if (repair && repair.ok) {
+              interventionCount++;
+              repairedCount++;
+            } else {
+              errors.push({ agent_id: agentId, error: repair ? repair.error : e.message });
+              agentHadError = true;
+            }
           }
         }
       }
@@ -411,14 +485,18 @@ class Institution {
             obligationCount++;
           } catch (e) {
             errors.push({ agent_id: agentId, error: e.message });
+            agentHadError = true;
           }
         }
       }
 
-      // Record run
-      rt.recordRun('acted');
-      agentResults[agentId] = 'acted';
-      return 'acted';
+      // Record run — distinguish a clean run from one where part of the
+      // agent's response was rejected and dropped, rather than reporting
+      // every non-crashing run as 'acted' (see AGENTS.md "smaller fixes").
+      const outcome = agentHadError ? 'acted_with_errors' : 'acted';
+      rt.recordRun(outcome);
+      agentResults[agentId] = outcome;
+      return outcome;
     }, opts);
 
     // Return stable public summary with institutional chain status
@@ -429,6 +507,7 @@ class Institution {
       agents: agentResults,
       interventions_submitted: interventionCount,
       obligations_created: obligationCount,
+      repaired: repairedCount,
       errors,
       chain: {
         proceedings: activeProceedings.length,

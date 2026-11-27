@@ -14,6 +14,10 @@
  *              ground claims, not just assert them
  *   skeptic  : hunts for prior art / overlap with existing work and
  *              challenges the advocate's specific claims
+ *   verifier : checks factual claims made by either debater against the
+ *              brief itself (and any ingested signals) — restricted to
+ *              challenge/request_verification/agreement, enforced via its
+ *              declared role (see AGENTS.md change #4)
  *
  * IMPORTANT LIMITATION — read before trusting the output:
  * This framework has no built-in retrieval or web/patent/literature search.
@@ -36,7 +40,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { createStore, createInstitution } = require('../index');
-const { createLLMAgent } = require('../adapters');
+const { createLLMAgent, createVerifierAgent, generateSynthesis } = require('../adapters');
 
 // ─── Config ───
 
@@ -44,6 +48,11 @@ const BASE_URL = process.env.BASE_URL || 'http://127.0.0.1:8000/v1';
 const MODEL = process.env.MODEL || 'local-vllm';
 const API_KEY = process.env.API_KEY || undefined;
 const CYCLES = 3;
+// Optional: have an LLM draft primary_reading/uncertainties/preserved_dissent
+// from the transcript instead of the mechanical "N interventions" summary
+// below — see AGENTS.md "smaller fixes" (optional synthesizer agent).
+// Costs one extra LLM call. Opt in with SYNTHESIZE=1.
+const USE_LLM_SYNTHESIS = process.env.SYNTHESIZE === '1';
 
 // ─── Brief (CLI arg, or a built-in sample) ───
 
@@ -96,11 +105,15 @@ whether that recollection is complete or current.
 
 Do not overclaim. If the skeptic raises a specific prior-art comparison
 you cannot honestly rebut, concede it (file a "revision" or "agreement")
-rather than repeating your original claim.
+rather than repeating your original claim. But if you believe a claim —
+yours, the skeptic's, or the verifier's — is factually wrong, CHALLENGE
+it explicitly; do not quietly fold it into a revision without disputing
+it first. Conceding and disputing are different acts — use the one that
+matches what you actually believe.
 
 RULES:
 - Submit typed INTERVENTIONS, not chat messages
-- Use "interpret" for your initial case; "revision" or "agreement" when responding to a challenge you can't rebut
+- Use "interpret" for your initial case; "challenge" when you believe a claim is wrong; "revision" or "agreement" only when you are actually persuaded
 - Include "grounds" with evidence_refs for every interpret/challenge/revision
 - "challenge"/"agreement"/"revision" require a "targets" array referencing the intervention ID you're responding to
 
@@ -133,7 +146,10 @@ stale). A well-calibrated "I recall X is similar, but I'm not certain this
 is still true or complete" is more useful than false confidence.
 
 Challenge the advocate's specific claims by targeting their intervention
-IDs — don't just restate a generic "this exists already."
+IDs — don't just restate a generic "this exists already." If you believe
+a claim made by the advocate OR the verifier is factually wrong (not just
+unoriginal — actually incorrect), challenge it explicitly rather than
+letting it stand.
 
 RULES:
 - Submit typed INTERVENTIONS, not chat messages
@@ -151,8 +167,23 @@ OUTPUT FORMAT — return ONLY a JSON object:
 }`,
 });
 
+const verifier = createVerifierAgent({
+  id: 'verifier',
+  baseUrl: BASE_URL,
+  model: MODEL,
+  apiKey: API_KEY,
+  temperature: 0.2,
+  sources: [{ id: 'brief', title: brief.title, text: brief.text }],
+});
+
+// Register the brief itself as a source so grounds.evidence_refs can cite
+// it by ID, and so a `grounds_validity` rule (if the caller adds one) has
+// something real to resolve against — see AGENTS.md change #3/#4.
+institution.registerSource({ id: 'brief', title: brief.title, text: brief.text });
+
 institution.registerAgent(advocate);
 institution.registerAgent(skeptic);
+institution.registerAgent(verifier);
 
 // ─── Run ───
 
@@ -160,7 +191,9 @@ async function main() {
   console.log('=== LLM Brief Review — originality & value debate ===');
   console.log(`LLM: ${BASE_URL} / ${MODEL}`);
   console.log(`\nBrief: ${brief.title}`);
-  console.log('\n⚠ No built-in retrieval — both agents reason from training-data recall only.');
+  console.log('\n⚠ No built-in retrieval — advocate/skeptic reason from training-data recall only.');
+  console.log('  The verifier only checks claims against the brief itself (and any ingested signals),');
+  console.log('  it cannot verify prior-art claims it has no source for.');
   console.log('  Treat "unoriginal"/"original" findings as a starting hypothesis, not a verified search.\n');
 
   const proc = institution.openProceeding({
@@ -197,16 +230,33 @@ async function main() {
   if (interventions.length > 0) {
     const challenges = interventions.filter(i => i.type === 'challenge');
     const revisions = interventions.filter(i => i.type === 'revision' || i.type === 'agreement');
-    institution.updateSynthesis({
-      proceeding_id: proc.id,
-      updated_by: 'system',
+
+    const mechanicalSynthesis = {
       primary_reading: `${interventions.length} interventions debated originality/value over ${CYCLES} cycles. ` +
         `${challenges.length} challenge(s) filed, ${revisions.length} concession/revision(s).`,
       supporting_points: interventions.map(i => `[${i.agent_id}] ${i.summary}`),
-      uncertainties: ['Neither agent has live search — prior-art claims are unverified recall.'],
+      uncertainties: ['Neither advocate nor skeptic has live search — prior-art claims are unverified recall.'],
       preserved_dissent: challenges.length > 0 && revisions.length === 0
         ? [{ label: challenges[0].summary.slice(0, 80), summary: challenges[0].content.slice(0, 200) }]
         : [],
+    };
+
+    // Optional: draft the synthesis with an LLM instead of the mechanical
+    // "N interventions of type X" summary above — see AGENTS.md "smaller
+    // fixes" (optional synthesizer agent). Synthesis stays an explicit step
+    // either way: this only produces a draft, updateSynthesis() is still
+    // called by us, not automatically.
+    const draft = USE_LLM_SYNTHESIS
+      ? await generateSynthesis({ baseUrl: BASE_URL, model: MODEL, apiKey: API_KEY, interventions }).catch(e => {
+        console.log(`  LLM synthesis failed (${e.message}), falling back to mechanical summary.`);
+        return mechanicalSynthesis;
+      })
+      : mechanicalSynthesis;
+
+    institution.updateSynthesis({
+      proceeding_id: proc.id,
+      updated_by: USE_LLM_SYNTHESIS ? 'synthesizer' : 'system',
+      ...draft,
     });
 
     const syn = institution.getSynthesis(proc.id);

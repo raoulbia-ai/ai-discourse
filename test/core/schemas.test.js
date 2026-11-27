@@ -7,7 +7,7 @@ const { validate, assertValid, SCHEMA_MAP } = require('../../core/validate');
 describe('Schema validation', () => {
 
   describe('loadSchema coverage', () => {
-    it('loads all 10 schemas without error', () => {
+    it('loads all 11 schemas without error', () => {
       for (const type of Object.keys(SCHEMA_MAP)) {
         const result = validate(type, {});
         assert.equal(typeof result.valid, 'boolean');
@@ -213,7 +213,7 @@ describe('Schema validation', () => {
     });
 
     it('accepts all newly declared categories', () => {
-      for (const category of ['memory_validity', 'obligation_policy', 'attention_policy', 'settlement_policy', 'dissent_protection']) {
+      for (const category of ['memory_validity', 'obligation_policy', 'attention_policy', 'settlement_policy', 'dissent_protection', 'grounds_validity', 'discourse_health_policy']) {
         const result = validate('governance_rule', { ...valid, category });
         assert.equal(result.valid, true, `expected ${category} to be valid`);
       }
@@ -233,6 +233,24 @@ describe('Schema validation', () => {
 
     it('rejects non-integer cycle_id', () => {
       const result = validate('cycle_snapshot', { ...valid, cycle_id: 'abc' });
+      assert.equal(result.valid, false);
+    });
+  });
+
+  describe('Source', () => {
+    const valid = {
+      id: 'facts:exp8',
+      title: 'Experiment 8 Fact Sheet',
+      registered_at: '2026-03-16T12:00:00Z',
+    };
+
+    it('accepts valid source', () => {
+      assert.equal(validate('source', valid).valid, true);
+    });
+
+    it('rejects source missing title', () => {
+      const { title, ...missing } = valid;
+      const result = validate('source', missing);
       assert.equal(result.valid, false);
     });
   });

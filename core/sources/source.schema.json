@@ -1,0 +1,15 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Source",
+  "description": "A registered reference source (document, fact sheet, dataset) that grounds may cite via evidence_refs. Registering a source makes evidence_refs a resolvable reference instead of free text — see GovernanceRules.checkGroundsResolve().",
+  "version": "0.1",
+  "type": "object",
+  "required": ["id", "title", "registered_at"],
+  "properties": {
+    "id":            { "type": "string", "description": "Unique source identifier, cited in grounds.evidence_refs (e.g. facts:experiment_8)" },
+    "title":         { "type": "string", "description": "Human-readable source title" },
+    "text":          { "type": ["string", "null"], "description": "Full or excerpted source text, shown to verifier agents" },
+    "registered_at": { "type": "string", "format": "date-time" },
+    "registered_by": { "type": ["string", "null"], "description": "Who registered this source" }
+  }
+}

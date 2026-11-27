@@ -29,6 +29,7 @@ class GovernanceEngine {
   checkMemoryLink(link) { return this.rules.checkMemoryLink(link); }
   checkAgentRights(intervention) { return this.rules.checkAgentRights(intervention); }
   checkRateDiscipline(intervention) { return this.rules.checkRateDiscipline(intervention); }
+  checkGroundsResolve(intervention) { return this.rules.checkGroundsResolve(intervention); }
   checkObligation(obligation) { return this.rules.checkObligation(obligation); }
   checkAttentionChange(proceedingId, attention, currentAttention) {
     return this.rules.checkAttentionChange(proceedingId, attention, currentAttention);

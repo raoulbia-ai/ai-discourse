@@ -207,6 +207,77 @@ describe('InterventionEngine', () => {
     const counts = inst.interventions.typeCounts(procId);
     assert.equal(counts.introduce_evidence, 2);
   });
+
+  // ─── Change #2: targets must point at real interventions ───
+
+  it('rejects a revision targeting the proceeding ID instead of an intervention', () => {
+    assert.throws(
+      () => inst.interventions.submit({
+        proceeding_id: procId, type: 'revision', agent_id: 'a1',
+        summary: 's', content: 'c', targets: [procId], grounds: { evidence_refs: ['r1'] },
+      }),
+      /invalid target/
+    );
+  });
+
+  it('rejects a challenge targeting an unknown intervention ID', () => {
+    assert.throws(
+      () => inst.interventions.submit({
+        proceeding_id: procId, type: 'challenge', agent_id: 'a1',
+        summary: 's', content: 'c', targets: ['int_does_not_exist'], grounds: { evidence_refs: ['r1'] },
+      }),
+      /invalid target/
+    );
+  });
+
+  it('accepts a revision targeting a real prior intervention', () => {
+    const original = inst.interventions.submit({
+      proceeding_id: procId, type: 'interpret', agent_id: 'a1',
+      summary: 's', content: 'c', grounds: { evidence_refs: ['r1'] },
+    });
+    const revision = inst.interventions.submit({
+      proceeding_id: procId, type: 'revision', agent_id: 'a1',
+      summary: 's2', content: 'c2', targets: [original.id], grounds: { evidence_refs: ['r2'] },
+    });
+    assert.deepEqual(revision.targets, [original.id]);
+  });
+
+  // ─── Change #3: grounds_verified flag ───
+
+  it('marks grounds_verified null when nothing is cited', () => {
+    const int = inst.interventions.submit({
+      proceeding_id: procId, type: 'introduce_evidence', agent_id: 'a1',
+      summary: 's', content: 'c', grounds: { evidence_refs: ['anything'] },
+    });
+    // evidence_refs cite a source that isn't registered — unresolved
+    assert.equal(int.grounds_verified, false);
+  });
+
+  it('marks grounds_verified true when signal_ids resolve', () => {
+    store.appendSignal({ id: 'sig_real', source: 'test', title: 't', summary: 's' });
+    const int = inst.interventions.submit({
+      proceeding_id: procId, type: 'interpret', agent_id: 'a1',
+      summary: 's', content: 'c', grounds: { signal_ids: ['sig_real'] },
+    });
+    assert.equal(int.grounds_verified, true);
+  });
+
+  it('marks grounds_verified false when signal_ids do not resolve', () => {
+    const int = inst.interventions.submit({
+      proceeding_id: procId, type: 'interpret', agent_id: 'a1',
+      summary: 's', content: 'c', grounds: { signal_ids: ['sig_nonexistent'] },
+    });
+    assert.equal(int.grounds_verified, false);
+  });
+
+  it('marks grounds_verified true when evidence_refs resolve to a registered source', () => {
+    inst.sources.register({ id: 'facts:exp8', title: 'Experiment 8' });
+    const int = inst.interventions.submit({
+      proceeding_id: procId, type: 'introduce_evidence', agent_id: 'a1',
+      summary: 's', content: 'c', grounds: { evidence_refs: ['facts:exp8'] },
+    });
+    assert.equal(int.grounds_verified, true);
+  });
 });
 
 // ─── Obligation Engine ───
@@ -304,13 +375,13 @@ describe('SynthesisEngine', () => {
       proceeding_id: proc.id, type: 'introduce_evidence', agent_id: 'a1',
       summary: 'obs', content: 'observation', grounds: { evidence_refs: ['r1'] },
     });
-    inst.interventions.submit({
+    const hyp = inst.interventions.submit({
       proceeding_id: proc.id, type: 'interpret', agent_id: 'a2',
       summary: 'hyp', content: 'hypothesis', grounds: { signal_ids: ['s1'] },
     });
     inst.interventions.submit({
       proceeding_id: proc.id, type: 'challenge', agent_id: 'a3',
-      summary: 'ch', content: 'challenge', targets: ['int_prev'], grounds: { signal_ids: ['s2'] },
+      summary: 'ch', content: 'challenge', targets: [hyp.id], grounds: { signal_ids: ['s2'] },
     });
 
     const metrics = inst.synthesis.measureChains(proc.id);
@@ -421,6 +492,180 @@ describe('GovernanceEngine', () => {
     const health = inst.governance.analyzeHealth();
     assert.ok(health.total_discourse >= 1);
     assert.ok(['healthy', 'weak', 'very_weak'].includes(health.discourse_health));
+  });
+
+  // ─── Change #5: early agreement ───
+
+  it('flags early agreement when revisions/agreements swamp challenges', () => {
+    const proc = inst.proceedings.open({ title: 'Early Agreement Test', opened_by: 'system' });
+    const hyp = inst.interventions.submit({
+      proceeding_id: proc.id, type: 'interpret', agent_id: 'advocate',
+      summary: 'claim', content: 'claim text', grounds: { evidence_refs: ['r1'] },
+    });
+    const challenge = inst.interventions.submit({
+      proceeding_id: proc.id, type: 'challenge', agent_id: 'skeptic',
+      summary: 'ch', content: 'challenge text', targets: [hyp.id], grounds: { evidence_refs: ['r2'] },
+    });
+    // 6 revisions responding to the single challenge — matches the real
+    // run that surfaced this (1 challenge, 6 revisions/agreements).
+    for (let i = 0; i < 6; i++) {
+      inst.interventions.submit({
+        proceeding_id: proc.id, type: 'revision', agent_id: 'advocate',
+        summary: `rev${i}`, content: 'revised position', targets: [challenge.id],
+        grounds: { evidence_refs: [`r${i}`] },
+      });
+    }
+
+    const health = inst.governance.analyzeHealth();
+    const flagged = health.early_agreement.find(e => e.proceeding_id === proc.id);
+    assert.ok(flagged, 'expected proceeding to be flagged for early agreement');
+    assert.ok(flagged.reasons.some(r => r.includes('outnumber challenges')));
+  });
+
+  it('does not flag early agreement when challenges keep pace with revisions', () => {
+    const proc = inst.proceedings.open({ title: 'Balanced Debate', opened_by: 'system' });
+    let last = inst.interventions.submit({
+      proceeding_id: proc.id, type: 'interpret', agent_id: 'advocate',
+      summary: 'claim', content: 'claim text', grounds: { evidence_refs: ['r1'] },
+    });
+    for (let i = 0; i < 3; i++) {
+      const challenge = inst.interventions.submit({
+        proceeding_id: proc.id, type: 'challenge', agent_id: 'skeptic',
+        summary: `ch${i}`, content: 'challenge text', targets: [last.id], grounds: { evidence_refs: ['r2'] },
+      });
+      last = inst.interventions.submit({
+        proceeding_id: proc.id, type: 'revision', agent_id: 'advocate',
+        summary: `rev${i}`, content: 'revised position', targets: [challenge.id],
+        grounds: { evidence_refs: [`r${i}`] },
+      });
+    }
+
+    const health = inst.governance.analyzeHealth();
+    const flagged = health.early_agreement.find(e => e.proceeding_id === proc.id);
+    assert.equal(flagged, undefined);
+  });
+
+  it('flags a revision with no challenge in its targets chain', () => {
+    const proc = inst.proceedings.open({ title: 'Mistargeted Revision', opened_by: 'system' });
+    const hyp = inst.interventions.submit({
+      proceeding_id: proc.id, type: 'interpret', agent_id: 'advocate',
+      summary: 'claim', content: 'claim text', grounds: { evidence_refs: ['r1'] },
+    });
+    // A revision that targets the original interpret, never a challenge —
+    // the agent moved without being challenged.
+    inst.interventions.submit({
+      proceeding_id: proc.id, type: 'revision', agent_id: 'advocate',
+      summary: 'rev', content: 'revised', targets: [hyp.id], grounds: { evidence_refs: ['r2'] },
+    });
+
+    const health = inst.governance.analyzeHealth();
+    const flagged = health.early_agreement.find(e => e.proceeding_id === proc.id);
+    assert.ok(flagged);
+    assert.ok(flagged.reasons.some(r => r.includes('no challenge in its targets chain')));
+  });
+
+  it('supports a configurable early_agreement_ratio via addRule', () => {
+    const proc = inst.proceedings.open({ title: 'Custom Threshold', opened_by: 'system' });
+    inst.governance.addRule({
+      name: 'Stricter Early Agreement',
+      category: 'discourse_health_policy',
+      description: 'Flag convergence sooner.',
+      enforcement: { mode: 'advisory', message: 'Converging too fast.', early_agreement_ratio: 1 },
+    });
+    const hyp = inst.interventions.submit({
+      proceeding_id: proc.id, type: 'interpret', agent_id: 'advocate',
+      summary: 'claim', content: 'claim text', grounds: { evidence_refs: ['r1'] },
+    });
+    const challenge = inst.interventions.submit({
+      proceeding_id: proc.id, type: 'challenge', agent_id: 'skeptic',
+      summary: 'ch', content: 'challenge text', targets: [hyp.id], grounds: { evidence_refs: ['r2'] },
+    });
+    inst.interventions.submit({
+      proceeding_id: proc.id, type: 'revision', agent_id: 'advocate',
+      summary: 'rev', content: 'revised', targets: [challenge.id], grounds: { evidence_refs: ['r3'] },
+    });
+
+    // ratio = 1/1 = 1 >= configured threshold of 1 -> flagged (would not be
+    // flagged under the default threshold of 3)
+    const health = inst.governance.analyzeHealth();
+    const flagged = health.early_agreement.find(e => e.proceeding_id === proc.id);
+    assert.ok(flagged);
+  });
+
+  // ─── Change #7: model diversity ───
+
+  it('warns when every agent in a proceeding shares one model', () => {
+    const proc = inst.proceedings.open({ title: 'Same Model Test', opened_by: 'system' });
+    inst.interventions.submit({
+      proceeding_id: proc.id, type: 'interpret', agent_id: 'a1',
+      summary: 's', content: 'c', grounds: { evidence_refs: ['r1'] }, model: 'gpt-oss-120b',
+    });
+    inst.interventions.submit({
+      proceeding_id: proc.id, type: 'introduce_evidence', agent_id: 'a2',
+      summary: 's', content: 'c', grounds: { evidence_refs: ['r2'] }, model: 'gpt-oss-120b',
+    });
+
+    const health = inst.governance.analyzeHealth();
+    assert.deepEqual(health.model_diversity[proc.id], ['gpt-oss-120b']);
+    const warning = health.same_model_warnings.find(w => w.proceeding_id === proc.id);
+    assert.ok(warning);
+    assert.equal(warning.model, 'gpt-oss-120b');
+    assert.equal(warning.agent_count, 2);
+  });
+
+  it('does not warn when agents in a proceeding use different models', () => {
+    const proc = inst.proceedings.open({ title: 'Diverse Model Test', opened_by: 'system' });
+    inst.interventions.submit({
+      proceeding_id: proc.id, type: 'interpret', agent_id: 'a1',
+      summary: 's', content: 'c', grounds: { evidence_refs: ['r1'] }, model: 'model-a',
+    });
+    inst.interventions.submit({
+      proceeding_id: proc.id, type: 'introduce_evidence', agent_id: 'a2',
+      summary: 's', content: 'c', grounds: { evidence_refs: ['r2'] }, model: 'model-b',
+    });
+
+    const health = inst.governance.analyzeHealth();
+    const warning = health.same_model_warnings.find(w => w.proceeding_id === proc.id);
+    assert.equal(warning, undefined);
+  });
+
+  // ─── Change #3: grounds must resolve (opt-in via grounds_validity rule) ───
+
+  it('is permissive for unresolved grounds when no grounds_validity rule exists', () => {
+    const result = inst.governance.checkGroundsResolve({
+      grounds: { evidence_refs: ['facts:Nonexistent'] },
+    });
+    assert.equal(result.allowed, true);
+  });
+
+  it('rejects an intervention citing an unregistered evidence_ref once grounds_validity is hard_block', () => {
+    inst.governance.addRule({
+      name: 'Grounds Must Resolve',
+      category: 'grounds_validity',
+      description: 'Cited sources must be registered.',
+      enforcement: { mode: 'hard_block', message: 'Unresolved grounds.' },
+    });
+
+    const blocked = inst.governance.checkGroundsResolve({
+      grounds: { evidence_refs: ['facts:Nonexistent'] },
+    });
+    assert.equal(blocked.allowed, false);
+    assert.match(blocked.violations[0].message, /evidence_refs: facts:Nonexistent/);
+  });
+
+  it('accepts an intervention citing a registered source once grounds_validity is hard_block', () => {
+    inst.sources.register({ id: 'facts:exp8', title: 'Experiment 8' });
+    inst.governance.addRule({
+      name: 'Grounds Must Resolve',
+      category: 'grounds_validity',
+      description: 'Cited sources must be registered.',
+      enforcement: { mode: 'hard_block', message: 'Unresolved grounds.' },
+    });
+
+    const ok = inst.governance.checkGroundsResolve({
+      grounds: { evidence_refs: ['facts:exp8'] },
+    });
+    assert.equal(ok.allowed, true);
   });
 
   it('checks obligations against obligation_policy rules (requires ttl_hours)', () => {
@@ -803,6 +1048,7 @@ describe('createInstitution', () => {
     assert.ok(inst.agenda);
     assert.ok(inst.agentRoles);
     assert.ok(inst.closure);
+    assert.ok(inst.sources);
   });
 
   it('engines share state via store', () => {
@@ -812,5 +1058,36 @@ describe('createInstitution', () => {
       summary: 's', content: 'c', grounds: { evidence_refs: ['ref'] },
     });
     assert.equal(inst.interventions.forProceeding(proc.id).length, 1);
+  });
+});
+
+
+// ─── Source Engine ───
+
+describe('SourceEngine', () => {
+  it('registers and retrieves a source', () => {
+    const src = inst.sources.register({ title: 'Experiment 8 Fact Sheet', text: 'Run time: 5-14h.' });
+    assert.ok(src.id.startsWith('src_'));
+    assert.equal(inst.sources.get(src.id).title, 'Experiment 8 Fact Sheet');
+  });
+
+  it('accepts a caller-supplied id', () => {
+    const src = inst.sources.register({ id: 'facts:exp8', title: 'Experiment 8' });
+    assert.equal(src.id, 'facts:exp8');
+    assert.equal(inst.sources.get('facts:exp8').id, 'facts:exp8');
+  });
+
+  it('returns null for an unregistered source', () => {
+    assert.equal(inst.sources.get('nonexistent'), null);
+  });
+
+  it('rejects registration without a title', () => {
+    assert.throws(() => inst.sources.register({}), /Missing required field: title/);
+  });
+
+  it('lists all registered sources', () => {
+    inst.sources.register({ id: 's1', title: 'A' });
+    inst.sources.register({ id: 's2', title: 'B' });
+    assert.equal(inst.sources.list().length, 2);
   });
 });

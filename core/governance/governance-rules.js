@@ -213,6 +213,51 @@ class GovernanceRules {
   }
 
   /**
+   * Check that an intervention's grounds resolve to real, registered sources —
+   * default-permissive, only enforced once a hard_block `grounds_validity`
+   * rule exists (see AGENTS.md change #3: "grounds point at real sources").
+   * Citing something is not the same as citing something real: this
+   * validates signal_ids against ingested signals, precedent_ids against
+   * stored precedent links, and evidence_refs against registerSource().
+   */
+  checkGroundsResolve(intervention) {
+    const rules = this.store.getRules().filter(r =>
+      r.category === 'grounds_validity' && r.enforcement.mode === 'hard_block'
+    );
+    if (rules.length === 0) return { allowed: true };
+
+    const g = intervention.grounds;
+    if (!g) return { allowed: true }; // nothing cited, nothing to resolve
+
+    const unresolved = [];
+
+    if (g.signal_ids?.length) {
+      const existing = new Set(this.store.readSignals().map(s => s.id));
+      const bad = g.signal_ids.filter(id => !existing.has(id));
+      if (bad.length > 0) unresolved.push(`signal_ids: ${bad.join(', ')}`);
+    }
+    if (g.precedent_ids?.length) {
+      const existing = new Set(this.store.getAllPrecedentLinks().map(l => l.id));
+      const bad = g.precedent_ids.filter(id => !existing.has(id));
+      if (bad.length > 0) unresolved.push(`precedent_ids: ${bad.join(', ')}`);
+    }
+    if (g.evidence_refs?.length) {
+      const existing = new Set(this.store.getSources().map(s => s.id));
+      const bad = g.evidence_refs.filter(ref => !existing.has(ref));
+      if (bad.length > 0) unresolved.push(`evidence_refs: ${bad.join(', ')}`);
+    }
+
+    if (unresolved.length === 0) return { allowed: true };
+
+    const violations = rules.map(rule => ({
+      rule_id: rule.id,
+      message: `${rule.enforcement.message} (unresolved ${unresolved.join('; ')})`,
+    }));
+    this._recordDenial('grounds_validity', intervention, violations);
+    return { allowed: false, violations };
+  }
+
+  /**
    * Check an obligation against obligation_policy rules. Default-permissive;
    * a hard_block rule requires every obligation to carry an explicit
    * ttl_hours — bounded autonomy: no open-ended investigative work.

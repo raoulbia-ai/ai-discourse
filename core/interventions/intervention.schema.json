@@ -47,6 +47,7 @@
     "confidence": { "type": ["number", "null"], "minimum": 0, "maximum": 1, "description": "Agent's confidence in this intervention" },
     "model":          { "type": ["string", "null"], "description": "Model identifier that produced this intervention, if LLM-generated" },
     "prompt_version": { "type": ["string", "null"], "description": "Version/tag of the prompt template that produced this intervention" },
+    "grounds_verified": { "type": ["boolean", "null"], "description": "Whether cited signal_ids/precedent_ids/evidence_refs resolve to real registered records. null = nothing was cited to check." },
     "legitimacy": {
       "type": ["object", "null"],
       "properties": {

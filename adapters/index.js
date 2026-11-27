@@ -1,5 +1,19 @@
 'use strict';
 
-const { createLLMAgent, buildPrompt, parseResponse } = require('./openai-compatible');
+const {
+  createLLMAgent,
+  createVerifierAgent,
+  generateSynthesis,
+  buildPrompt,
+  buildVerifierPrompt,
+  parseResponse,
+} = require('./openai-compatible');
 
-module.exports = { createLLMAgent, buildPrompt, parseResponse };
+module.exports = {
+  createLLMAgent,
+  createVerifierAgent,
+  generateSynthesis,
+  buildPrompt,
+  buildVerifierPrompt,
+  parseResponse,
+};

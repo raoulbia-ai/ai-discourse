@@ -52,11 +52,69 @@ approval gates) that existed in schema/storage but were never enforced.
   added for the AF447, GitLab, and ICU-architecture experiments.
 - Adversarial/malformed-input test fixtures for `parseResponse`, and a
   scripted multi-cycle challenge→revision workflow test (no LLM calls).
+- **Signals reach agent context** (issue #2, change 1) —
+  `AgentRuntime.readInstitutionState()` now includes `signals` (unscoped,
+  or scoped to an active proceeding via the new
+  `ingestSignal({ proceeding_id })`), capped at 20 most recent.
+  `buildPrompt()` renders them under `## Signals`, wrapped as untrusted
+  content, with the signal's `id` for citation in `grounds.signal_ids`.
+- **Target existence is validated** (issue #2, change 2) —
+  `InterventionEngine.submit()` rejects a `challenge`/`agreement`/`revision`
+  whose `targets` include an ID that isn't an existing intervention in the
+  same proceeding (previously only checked that `targets` was non-empty; a
+  revision could target a proceeding ID and be accepted).
+- **Registered sources + `grounds_verified`** (issue #2, change 3) —
+  `institution.registerSource({ id, title, text })` / `getSource()` /
+  `listSources()` (new `SourceEngine`, `sources.json` registry) let
+  `grounds.evidence_refs` cite something resolvable. Every intervention
+  now carries `grounds_verified` (`true`/`false`/`null`), computed from
+  whether cited `signal_ids`/`precedent_ids`/`evidence_refs` resolve;
+  `buildPrompt()` marks `[UNVERIFIED GROUNDS]` when it's `false`. A new
+  opt-in `grounds_validity` hard_block governance rule
+  (`checkGroundsResolve()`) rejects unresolved grounds outright — off by
+  default.
+- **`createVerifierAgent()`** (`adapters/`, issue #2, change 4) — a reusable
+  role whose only job is checking claims against registered sources/signals
+  and filing `challenge`/`request_verification`/`agreement`. Declares a
+  `role` with `intervention_rights` restricted to those three types,
+  enforced via the existing `checkAgentRights()`. Wired into
+  `llm-brief-review.js`.
+- **`early_agreement` in `getHealth()`** (issue #2, change 5) — flags a
+  proceeding where revisions+agreements outnumber challenges 3:1 or more
+  (configurable via `addRule({ category: 'discourse_health_policy',
+  enforcement: { early_agreement_ratio } })`), or where a revision was
+  filed with no challenge in its `targets` chain.
+- **One repair attempt for a rejected intervention** (issue #2, change 6) —
+  `runCycle()` re-calls the submitting agent's `evaluate()` with the
+  validation/governance error attached as `context.repair` (rendered by
+  `buildPrompt()` under `## REPAIR REQUESTED`), and submits the single
+  corrected intervention it returns. Default on; opt out with
+  `createInstitution({ repairRejected: false })`. `runCycle()`'s result now
+  reports `repaired: n`, and `result.agents[id]` can be
+  `'acted_with_errors'` when part of a response was rejected and dropped.
+- **`model_diversity` / `same_model_warnings` in `getHealth()`** (issue #2,
+  change 7) — reports distinct `model` values per proceeding and warns when
+  more than one agent contributed but all of them share one model.
+- **`generateSynthesis()`** (`adapters/`) — optional LLM-drafted
+  `primary_reading`/`supporting_points`/`uncertainties`/`preserved_dissent`
+  from a transcript, as an alternative to a mechanical "N interventions of
+  type X" summary. Synthesis remains an explicit step: the caller still
+  calls `updateSynthesis()`. Wired into `llm-brief-review.js` behind
+  `SYNTHESIZE=1`.
 
 ### Changed
 
 - `POST /memory/precedents` now runs through a `memory_validity` governance
   check, matching how interventions are already gated (previously ungated).
+- **May now reject interventions that were previously accepted**: invalid
+  `targets` (see above) are rejected unconditionally, not behind a rule —
+  a target that doesn't exist is never legitimate. A `grounds_validity`
+  rule, if added, rejects unresolved grounds too, but stays opt-in.
+- `llm-brief-review.js`'s advocate/skeptic prompts now distinguish
+  "challenge a claim you believe is wrong" from "concede/revise because
+  you're persuaded" — previously only conceding was modeled, which nudged
+  debates toward premature agreement. A `verifier` agent (see above) is
+  now registered alongside them.
 
 ### Removed
 
